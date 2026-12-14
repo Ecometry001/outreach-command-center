@@ -16,6 +16,7 @@ import { Route as AuthenticatedCampaignsRouteImport } from './routes/_authentica
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedInboxesRouteImport } from './routes/_authenticated/inboxes'
 import { Route as AuthenticatedListsRouteImport } from './routes/_authenticated/lists'
+import { Route as AuthenticatedPipelineRouteImport } from './routes/_authenticated/pipeline'
 import { Route as AuthenticatedRepliesRouteImport } from './routes/_authenticated/replies'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as ApiEngineRouteImport } from './routes/api/engine'
@@ -55,6 +56,11 @@ const AuthenticatedListsRoute = AuthenticatedListsRouteImport.update({
   path: '/lists',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedPipelineRoute = AuthenticatedPipelineRouteImport.update({
+  id: '/pipeline',
+  path: '/pipeline',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedRepliesRoute = AuthenticatedRepliesRouteImport.update({
   id: '/replies',
   path: '/replies',
@@ -83,6 +89,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/inboxes': typeof AuthenticatedInboxesRoute
   '/lists': typeof AuthenticatedListsRoute
+  '/pipeline': typeof AuthenticatedPipelineRoute
   '/replies': typeof AuthenticatedRepliesRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/api/engine': typeof ApiEngineRoute
@@ -95,6 +102,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/inboxes': typeof AuthenticatedInboxesRoute
   '/lists': typeof AuthenticatedListsRoute
+  '/pipeline': typeof AuthenticatedPipelineRoute
   '/replies': typeof AuthenticatedRepliesRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/api/engine': typeof ApiEngineRoute
@@ -109,6 +117,7 @@ export interface FileRoutesById {
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/inboxes': typeof AuthenticatedInboxesRoute
   '/_authenticated/lists': typeof AuthenticatedListsRoute
+  '/_authenticated/pipeline': typeof AuthenticatedPipelineRoute
   '/_authenticated/replies': typeof AuthenticatedRepliesRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/api/engine': typeof ApiEngineRoute
@@ -123,6 +132,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/inboxes'
     | '/lists'
+    | '/pipeline'
     | '/replies'
     | '/settings'
     | '/api/engine'
@@ -135,6 +145,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/inboxes'
     | '/lists'
+    | '/pipeline'
     | '/replies'
     | '/settings'
     | '/api/engine'
@@ -148,6 +159,7 @@ export interface FileRouteTypes {
     | '/_authenticated/dashboard'
     | '/_authenticated/inboxes'
     | '/_authenticated/lists'
+    | '/_authenticated/pipeline'
     | '/_authenticated/replies'
     | '/_authenticated/settings'
     | '/api/engine'
@@ -213,6 +225,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedListsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/pipeline': {
+      id: '/_authenticated/pipeline'
+      path: '/pipeline'
+      fullPath: '/pipeline'
+      preLoaderRoute: typeof AuthenticatedPipelineRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/replies': {
       id: '/_authenticated/replies'
       path: '/replies'
@@ -249,6 +268,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedInboxesRoute: typeof AuthenticatedInboxesRoute
   AuthenticatedListsRoute: typeof AuthenticatedListsRoute
+  AuthenticatedPipelineRoute: typeof AuthenticatedPipelineRoute
   AuthenticatedRepliesRoute: typeof AuthenticatedRepliesRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
 }
@@ -258,6 +278,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedInboxesRoute: AuthenticatedInboxesRoute,
   AuthenticatedListsRoute: AuthenticatedListsRoute,
+  AuthenticatedPipelineRoute: AuthenticatedPipelineRoute,
   AuthenticatedRepliesRoute: AuthenticatedRepliesRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
 }
