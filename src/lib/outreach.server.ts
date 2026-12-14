@@ -81,7 +81,7 @@ export async function loadThread(db: Db, replyId: string) {
  */
 
 type Claim = { enrollment: Row<'enrollments'>; contact: Row<'contacts'>; steps: Row<'campaign_steps'>[]; inbox: Row<'inboxes'>; campaign: Row<'campaigns'>; password: string };
-const rpc = admin.rpc as unknown as <T>(fn: string, args?: object) => Promise<{ data: T | null; error: { message: string } | null }>;
+const rpc = <T,>(fn: string, args?: object) => (admin.rpc as unknown as (this: unknown, fn: string, args?: object) => Promise<{ data: T | null; error: { message: string } | null }>).call(admin, fn, args);
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 export async function runScheduler(budgetMs = 40000, lanes = 4) {
