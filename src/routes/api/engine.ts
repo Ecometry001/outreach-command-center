@@ -16,7 +16,11 @@ export const Route = createFileRoute('/api/engine')({
         if (task === 'warmup') return Response.json({ warmup: await runWarmup(40000).catch((e: unknown) => [`warm-up error: ${e instanceof Error ? e.message : e}`]) });
         const sent = task === 'replies' ? [] : await runScheduler(task === 'send' ? 40000 : 20000).catch((e: unknown) => [`scheduler error: ${e instanceof Error ? e.message : e}`]);
         const replies = task === 'send' ? [] : await checkReplies(20000).catch((e: unknown) => [`reply check error: ${e instanceof Error ? e.message : e}`]);
-        return Response.json({ sent, replies });
+        if (task === 'send') return Response.json({ sent, replies });
+        const { runAiTriage, runHealthCheck } = await import('@/lib/growth.server');
+        const ai = await runAiTriage().catch((e: unknown) => [`AI triage error: ${e instanceof Error ? e.message : e}`]);
+        const health = await runHealthCheck().catch((e: unknown) => [`health check error: ${e instanceof Error ? e.message : e}`]);
+        return Response.json({ sent, replies, ai, health });
       },
     },
   },
