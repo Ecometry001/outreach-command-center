@@ -37,11 +37,12 @@ export function quotedPrintable(text: string) {
   }).join('\r\n').replace(/(^|\r\n)\./g, '$1..');
 }
 const displayName = (name: string) => /^[\x20-\x7e]*$/.test(name) ? `"${cleanHeader(name).replace(/["\\]/g, '')}"` : header(name);
-export function mailError(error: unknown) { const message=error instanceof Error?error.message:''; if(/535|534|authentication|invalid credentials|login failed/i.test(message))return 'Wrong app password — make sure 2-Step Verification is on, then create a new password at myaccount.google.com/apppasswords.'; return 'Could not connect to Gmail. Check that IMAP is allowed, 2-Step Verification is on, and try again.'; }
+export function mailError(error: unknown) { const message=error instanceof Error?error.message:''; if(/535|534|authentication|invalid credentials|login failed/i.test(message))return 'Wrong password — for Gmail/Google Workspace use an App Password (2-Step Verification on, then myaccount.google.com/apppasswords). Other providers may also need an app password.'; if(/^5\d\d/.test(message))return 'The mail server refused this email: '+message.slice(0,160); return 'Could not connect to the mail server. Check the server settings, that IMAP is enabled, and try again.'; }
 async function smtpReply(wire: Wire, expected: number) { const raw=await wire.read(b=>/^\d{3} [^\r\n]*\r\n$/m.test(b.toString())); const lines=raw.toString().trim().split('\r\n'); const last=lines.at(-1)??''; if(Number(last.slice(0,3))!==expected)throw new Error(last.slice(0,300)); }
-async function smtpLogin(email: string, password: string) { const wire=new Wire('smtp.gmail.com',465);try { await smtpReply(wire,220);wire.write('EHLO outreachpro');await smtpReply(wire,250);wire.write('AUTH PLAIN '+Buffer.from(`\0${email}\0${password}`).toString('base64'));await smtpReply(wire,235);return wire; }catch(error){wire.close();throw error;} }
-export async function sendMail(inbox: { email: string; sender_name: string; signature: string }, password: string, mail: {to:string;subject:string;body:string;messageId:string;inReplyTo?:string;references?:string}) {
-  const wire=await smtpLogin(inbox.email,password);
+export type MailServer = { smtp_host?: string; smtp_port?: number; imap_host?: string; imap_port?: number };
+async function smtpLogin(email: string, password: string, srv: MailServer = {}) { const wire=new Wire(srv.smtp_host||'smtp.gmail.com',srv.smtp_port||465);try { await smtpReply(wire,220);wire.write('EHLO outreachpro');await smtpReply(wire,250);wire.write('AUTH PLAIN '+Buffer.from(`\0${email}\0${password}`).toString('base64'));await smtpReply(wire,235);return wire; }catch(error){wire.close();throw error;} }
+export async function sendMail(inbox: { email: string; sender_name: string; signature: string } & MailServer, password: string, mail: {to:string;subject:string;body:string;messageId:string;inReplyTo?:string;references?:string}) {
+  const wire=await smtpLogin(inbox.email,password,inbox);
   try { wire.write(`MAIL FROM:<${inbox.email}>`);await smtpReply(wire,250);wire.write(`RCPT TO:<${mail.to}>`);await smtpReply(wire,250);wire.write('DATA');await smtpReply(wire,354);
     const body=mail.body+(inbox.signature?'\n\n'+inbox.signature:'');
     const encoded=quotedPrintable(body);
@@ -52,14 +53,14 @@ export async function sendMail(inbox: { email: string; sender_name: string; sign
 }
 class Imap {
   wire: Wire; tag=0;
-  constructor() { this.wire=new Wire('imap.gmail.com',993); }
+  constructor(srv: MailServer = {}) { this.wire=new Wire(srv.imap_host||'imap.gmail.com',srv.imap_port||993); }
   async command(command: string) { const tag=`A${++this.tag}`;this.wire.write(`${tag} ${command}`);const response=await this.wire.read(b=>new RegExp(`(?:^|\\r\\n)${tag} (?:OK|NO|BAD)[^\\r\\n]*\\r\\n`).test(b.toString())); if(!new RegExp(`${tag} OK`).test(response.toString()))throw new Error('IMAP authentication or mailbox access failed.');return response; }
   async login(email:string,password:string) { await this.wire.read(b=>/\* OK[^\r\n]*\r\n/.test(b.toString()));const quote=(s:string)=>'"'+s.replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"';await this.command(`LOGIN ${quote(email)} ${quote(password)}`); }
   close() { this.wire.close(); }
 }
-export async function testGmail(email:string,password:string) { const smtp=await smtpLogin(email,password);smtp.close();const imap=new Imap();try{await imap.login(email,password);await imap.command('SELECT INBOX');}finally{imap.close();} }
-export async function readGmail(email:string,password:string,lastUid:number,validity:string|null) {
-  const imap=new Imap();try { await imap.login(email,password);const selected=(await imap.command('SELECT INBOX')).toString();const currentValidity=/UIDVALIDITY (\d+)/.exec(selected)?.[1]??'';
+export async function testGmail(email:string,password:string,srv: MailServer = {}) { const smtp=await smtpLogin(email,password,srv);smtp.close();const imap=new Imap(srv);try{await imap.login(email,password);await imap.command('SELECT INBOX');}finally{imap.close();} }
+export async function readGmail(email:string,password:string,lastUid:number,validity:string|null,srv: MailServer = {}) {
+  const imap=new Imap(srv);try { await imap.login(email,password);const selected=(await imap.command('SELECT INBOX')).toString();const currentValidity=/UIDVALIDITY (\d+)/.exec(selected)?.[1]??'';
     const start=currentValidity!==validity?0:lastUid;
     const search=(await imap.command(`UID SEARCH ${start ? `UID ${start+1}:*` : 'SINCE '+new Date(Date.now()-7*86400000).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}).replace(/ /g,'-')}`)).toString();
     const uids=(/\* SEARCH([^\r\n]*)/.exec(search)?.[1]??'').trim().split(/\s+/).map(Number).filter(n=>n>start).sort((a,b)=>a-b).slice(0,20);
@@ -77,10 +78,10 @@ const uidsFrom = (raw: Buffer) => (/\* SEARCH([^\r\n]*)/.exec(raw.toString())?.[
  * landed in Spam back to the Inbox, and marks them read + important (positive signals).
  * Returns where each message was found.
  */
-export async function warmupMaintain(email: string, password: string, messageIds: string[]) {
+export async function warmupMaintain(email: string, password: string, messageIds: string[], srv: MailServer = {}) {
   const found: Record<string, 'inbox' | 'spam'> = {};
   if (!messageIds.length) return found;
-  const imap = new Imap();
+  const imap = new Imap(srv);
   try {
     await imap.login(email, password);
     const list = (await imap.command('LIST "" "*"')).toString();
