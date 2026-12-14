@@ -47,5 +47,13 @@ export const getThread=createServerFn({method:'POST'}).middleware([requireSupaba
 export const runEngineNow=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).handler(async({context})=>{
   const owned=await context.supabase.rpc('is_workspace_owner');if(owned.data!==true)throw new Error('Only the workspace owner can do this.');
   const {runScheduler,checkReplies}=await import('./outreach.server');
-  const sent=await runScheduler(20000);const replies=await checkReplies(20000);return {sent,replies};
+  const sent=await runScheduler(15000);const replies=await checkReplies(15000);return {sent,replies};
+});
+export const sendTestEmail=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({inbox_id:z.string().uuid(),to:z.string().trim().toLowerCase().pipe(z.email()),subject:z.string().trim().min(1).max(500).refine(s=>!/[\r\n]/.test(s)),body:z.string().trim().min(1).max(20000)}).parse(d)).handler(async({data,context})=>{
+  const inbox=await context.supabase.from('inboxes').select('*').eq('id',data.inbox_id).single();if(inbox.error)throw new Error('Inbox not found.');
+  const {supabaseAdmin:db}=await import('@/integrations/supabase/client.server');const secret=await db.from('inbox_secrets').select('app_password').eq('inbox_id',data.inbox_id).eq('user_id',context.userId).single();if(secret.error)throw new Error('Save a Google App Password first.');
+  const {sendMail,mailError}=await import('./mail.server');const {personalize}=await import('./outreach-rules');
+  const fields={first_name:'Alex',last_name:'Sample',company:'Sample Store',website:'samplestore.com',email:data.to};
+  try{await sendMail(inbox.data,secret.data.app_password,{to:data.to,subject:personalize(data.subject,fields),body:personalize(data.body,fields),messageId:`<${crypto.randomUUID()}@${inbox.data.email.split('@')[1]}>`});}catch(error){throw new Error(mailError(error));}
+  return {ok:true};
 });
