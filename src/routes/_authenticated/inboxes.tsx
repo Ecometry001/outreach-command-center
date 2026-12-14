@@ -1,10 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
-import { Mail, Plus, Pencil, Trash2, PlugZap, KeyRound, FlaskConical } from 'lucide-react';
+import { Mail, Plus, Pencil, Trash2, PlugZap, KeyRound, FlaskConical, Flame } from 'lucide-react';
 import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { useWorkspace, useAction, Modal, Heading, Empty, when } from '@/features/outreach/ui';
-import { saveInbox, testInbox, updateRecord, deleteRecord, sendTestEmail, type Workspace } from '@/lib/outreach.functions';
+import { saveInbox, testInbox, updateRecord, deleteRecord, sendTestEmail, setWarmup, type Workspace } from '@/lib/outreach.functions';
 import { spamCheck } from '@/lib/outreach-rules';
 
 export const Route = createFileRoute('/_authenticated/inboxes')({
@@ -33,6 +33,7 @@ function Page() {
     <Shell title="Inboxes" unread={data.stats['unread'] ?? 0}>
       <Heading eyebrow="SENDING ACCOUNTS" title="Your Gmail inboxes" text="Add as many Gmail accounts as you like. Campaigns rotate between them." action={<div className="toolbar">{data.inboxes.some(i => i.status === 'connected') && <button className="button secondary" onClick={() => setTestMail('any')}><FlaskConical size={16} />Test email</button>}<button className="button primary" onClick={() => setEditing('new')}><Plus size={17} />Add inbox</button></div>} />
       <HelpBox />
+      <div className="help-box"><Flame size={20} /><div><h3>Warm up new Gmails before cold emailing</h3><p>Turn on <b>Warm-up</b> for each inbox. Your inboxes then send each other short natural emails, pull them out of Spam, mark them important and reply — growing a little every day. Give a new Gmail 2–3 weeks of warm-up (keep it running while you send campaigns) and watch the “Landing in Inbox” rate climb.</p></div></div>
       {data.inboxes.length === 0 ? (
         <section className="panel"><Empty icon={<Mail size={24} />} title="No inboxes yet" text="Connect your first Gmail account with an App Password to start sending." action={<button className="button primary" onClick={() => setEditing('new')}><Plus size={15} />Add inbox</button>} /></section>
       ) : (
@@ -48,6 +49,7 @@ function Page() {
               <div className="record-card-body"><span>Sent today</span><strong>{sentToday(inbox.id)} / {inbox.daily_limit}</strong></div>
               <div className="progress-track"><i style={{ width: `${Math.min(100, (sentToday(inbox.id) / inbox.daily_limit) * 100)}%` }} /></div>
               <p className="variable-help">Last reply check: {when(inbox.last_checked_at)}</p>
+              <WarmupPanel inbox={inbox} warmup={data.warmup} canWarm={data.inboxes.filter(i => i.status === 'connected').length >= 2} />
               <div className="record-actions">
                 <label className="toggle"><input type="checkbox" checked={inbox.active} onChange={e => run(() => updateRecord({ data: { kind: 'inbox', id: inbox.id, active: e.target.checked } }))} />Active</label>
                 <button className="button secondary" disabled={testing === inbox.id} onClick={() => test(inbox.id)}><PlugZap size={14} />{testing === inbox.id ? 'Testing…' : 'Test'}</button>
@@ -128,5 +130,29 @@ function TestEmail({ inboxes, initial, onClose }: { inboxes: Inbox[]; initial: s
         <div className="modal-actions"><button type="button" className="button secondary" onClick={onClose}>Close</button><button className="button primary" disabled={busy || !f.inbox_id}>{busy ? 'Sending…' : sent ? 'Send again' : 'Send test'}</button></div>
       </form>
     </Modal>
+  );
+}
+
+type WarmInbox = Inbox & { warmup_enabled?: boolean; warmup_started_at?: string | null; warmup_max_per_day?: number };
+function WarmupPanel({ inbox, warmup, canWarm }: { inbox: Inbox; warmup: Workspace['warmup']; canWarm: boolean }) {
+  const { run, busy } = useAction();
+  const w = inbox as WarmInbox;
+  const enabled = !!w.warmup_enabled;
+  const max = w.warmup_max_per_day ?? 40;
+  const day = w.warmup_started_at ? Math.floor((Date.now() - new Date(w.warmup_started_at).getTime()) / 86400000) : 0;
+  const target = Math.min(max, 3 + 2 * day);
+  const mine = warmup.filter(r => r.from_inbox === inbox.id && !r.is_reply);
+  const today = mine.filter(r => Date.now() - new Date(r.sent_at).getTime() < 20 * 3600_000).length;
+  const landedInbox = mine.filter(r => r.landed === 'inbox').length, landedSpam = mine.filter(r => r.landed === 'spam').length;
+  const rate = landedInbox + landedSpam ? Math.round((landedInbox / (landedInbox + landedSpam)) * 100) : null;
+  return (
+    <div className="preview-box" style={{ margin: '0 0 14px', padding: 12 }}>
+      <label className="toggle" style={{ marginRight: 0 }}>
+        <input type="checkbox" checked={enabled} disabled={busy || (!canWarm && !enabled)} onChange={e => run(() => setWarmup({ data: { id: inbox.id, enabled: e.target.checked } }), e.target.checked ? 'Warm-up started — it ramps up a little every day' : 'Warm-up paused')} />
+        <Flame size={14} /> <b>Warm-up</b>
+      </label>
+      {!canWarm && !enabled && <span className="variable-help">{'\n'}Connect at least 2 Gmail inboxes to warm them up with each other.</span>}
+      {enabled && <span className="variable-help">{'\n'}Day {day + 1} · {today}/{target} warm-up emails today (max {max}){rate !== null ? ` · Landing in Inbox: ${rate}%` : ' · Inbox rate shows after the first checks'}</span>}
+    </div>
   );
 }

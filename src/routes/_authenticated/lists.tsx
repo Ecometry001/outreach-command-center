@@ -1,10 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
-import { UsersRound, Plus, Upload, Trash2, UserPlus, ArrowLeft } from 'lucide-react';
+import { UsersRound, Plus, Upload, Trash2, UserPlus, ArrowLeft, ShieldCheck } from 'lucide-react';
 import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { useWorkspace, useAction, Modal, Heading, Empty } from '@/features/outreach/ui';
-import { saveList, addContacts, deleteRecord, updateRecord, type Workspace } from '@/lib/outreach.functions';
+import { saveList, addContacts, deleteRecord, updateRecord, verifyList, type Workspace } from '@/lib/outreach.functions';
 import { parseCsv, validEmail } from '@/lib/outreach-rules';
 
 export const Route = createFileRoute('/_authenticated/lists')({
@@ -59,23 +59,37 @@ function NewList({ onClose, onCreated }: { onClose: () => void; onCreated: (id: 
 
 function ListDetail({ list, onBack }: { list: List; onBack: () => void }) {
   const data = useWorkspace();
-  const { run } = useAction();
+  const { run, busy } = useAction();
   const [importing, setImporting] = useState(false);
+  const [progress, setProgress] = useState('');
+  async function verify() {
+    let checked = 0, invalid = 0, risky = 0;
+    for (let round = 0; round < 200; round++) {
+      const r = await run(() => verifyList({ data: { list_id: list.id } }));
+      if (!r) break;
+      checked += r.checked; invalid += r.invalid; risky += r.risky;
+      setProgress(`Checked ${checked} · ${invalid} invalid · ${r.remaining} left`);
+      if (!r.remaining || (!r.checked && round > 2)) break;
+    }
+    const { toast } = await import('sonner');
+    toast.success(`Verification done: ${checked} checked, ${invalid} invalid removed from sending, ${risky} role addresses (info@, sales@) kept but risky.`);
+    setProgress('');
+  }
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState('');
   const contacts = data.contacts.filter(c => c.list_id === list.id && (!search || `${c.email} ${c.first_name} ${c.company}`.toLowerCase().includes(search.toLowerCase())));
   return <>
     <button className="text-link" onClick={onBack}><ArrowLeft size={14} />All lists</button>
-    <Heading eyebrow="LIST" title={list.name} text={`${countOf(list)} contacts`} action={<div className="toolbar"><button className="button secondary" onClick={() => setAdding(true)}><UserPlus size={15} />Add contact</button><button className="button primary" onClick={() => setImporting(true)}><Upload size={15} />Import CSV</button></div>} />
+    <Heading eyebrow="LIST" title={list.name} text={`${countOf(list)} contacts`} action={<div className="toolbar"><button className="button secondary" disabled={busy} onClick={verify}><ShieldCheck size={15} />{progress || 'Verify emails'}</button><button className="button secondary" onClick={() => setAdding(true)}><UserPlus size={15} />Add contact</button><button className="button primary" onClick={() => setImporting(true)}><Upload size={15} />Import CSV</button></div>} />
     <section className="panel">
       <div className="content-panel"><input className="search-input" placeholder="Search contacts" value={search} onChange={e => setSearch(e.target.value)} /></div>
       {contacts.length === 0 ? <Empty icon={<UsersRound size={24} />} title="No contacts here yet" text="Import a CSV with an email column, or add contacts manually." /> : (
         <div className="table-wrap"><table>
-          <thead><tr><th>Email</th><th>First name</th><th>Company</th><th>Website</th><th>Status</th><th /></tr></thead>
+          <thead><tr><th>Email</th><th>First name</th><th>Company</th><th>Website</th><th>Check</th><th>Status</th><th /></tr></thead>
           <tbody>{contacts.map(c => (
             <tr key={c.id}>
-              <td>{c.email}</td><td>{c.first_name}</td><td>{c.company}</td><td>{c.website}</td>
-              <td><select value={c.status} onChange={e => run(() => updateRecord({ data: { kind: 'contact', id: c.id, status: e.target.value as 'active' } }))}>{['active', 'replied', 'bounced', 'unsubscribed'].map(s => <option key={s}>{s}</option>)}</select></td>
+              <td>{c.email}</td><td>{c.first_name}</td><td>{c.company}</td><td>{c.website}</td><td>{CHECK_LABEL[(c as { email_check?: string | null }).email_check ?? ''] ?? '—'}</td>
+              <td><select value={c.status} onChange={e => run(() => updateRecord({ data: { kind: 'contact', id: c.id, status: e.target.value as 'active' } }))}>{['active', 'replied', 'bounced', 'unsubscribed', 'invalid'].map(s => <option key={s}>{s}</option>)}</select></td>
               <td><button className="icon-button" aria-label="Delete contact" onClick={() => run(() => deleteRecord({ data: { table: 'contacts', id: c.id } }))}><Trash2 size={14} /></button></td>
             </tr>))}</tbody>
         </table></div>
@@ -107,6 +121,7 @@ function AddContact({ listId, onClose }: { listId: string; onClose: () => void }
   );
 }
 
+const CHECK_LABEL: Record<string, string> = { valid: '✓ valid', role: '⚠ role address', bad_syntax: '✗ bad format', disposable: '✗ disposable', no_mail_server: '✗ no mail server' };
 const FIELDS = ['email', 'first_name', 'last_name', 'company', 'website'] as const;
 const guess = (header: string) => {
   const h = header.toLowerCase().replace(/[^a-z]/g, '');
