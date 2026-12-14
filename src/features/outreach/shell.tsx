@@ -1,10 +1,10 @@
 import { Link, useRouterState, useNavigate } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { LayoutDashboard, Mail, UsersRound, Send, MessagesSquare, Settings2, ChevronDown, Menu, X, ArrowUpRight, ShieldCheck, LogOut } from 'lucide-react';
+import { LayoutDashboard, Mail, UsersRound, Send, MessagesSquare, KanbanSquare, Settings2, ChevronDown, Menu, X, ArrowUpRight, ShieldCheck, LogOut } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { InstallButton } from './install';
-const navigation=[{name:'Dashboard',to:'/dashboard',icon:LayoutDashboard},{name:'Inboxes',to:'/inboxes',icon:Mail},{name:'Lists',to:'/lists',icon:UsersRound},{name:'Campaigns',to:'/campaigns',icon:Send},{name:'Replies',to:'/replies',icon:MessagesSquare},{name:'Settings',to:'/settings',icon:Settings2}] as const;
+const navigation=[{name:'Dashboard',to:'/dashboard',icon:LayoutDashboard},{name:'Inboxes',to:'/inboxes',icon:Mail},{name:'Lists',to:'/lists',icon:UsersRound},{name:'Campaigns',to:'/campaigns',icon:Send},{name:'Replies',to:'/replies',icon:MessagesSquare},{name:'Pipeline',to:'/pipeline',icon:KanbanSquare},{name:'Settings',to:'/settings',icon:Settings2}] as const;
 export function Brand(){return <span className="brand"><span className="brand-mark"><Send size={19} strokeWidth={2.4}/></span><span style={{display:'flex',flexDirection:'column',lineHeight:1.05}}><small style={{fontSize:10,letterSpacing:2,fontWeight:600,opacity:.75}}>ECOMERTRY</small><span style={{fontSize:19}}>Outreacher<span className="brand-light"> Pro</span><span className="brand-dot">.</span></span></span></span>;}
 export function Shell({children,title,guest=false,unread=0}:{children:ReactNode;title:string;guest?:boolean;unread?:number}){
  const [open,setOpen]=useState(false);const pathname=useRouterState({select:s=>s.location.pathname});const query=useQueryClient();const navigate=useNavigate();
