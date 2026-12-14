@@ -1,6 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
-import { MessagesSquare, Send, RefreshCw } from 'lucide-react';
+import { MessagesSquare, Send, RefreshCw, Sparkles } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { aiDraftReply } from '@/lib/growth.functions';
+import { settingsOptions } from '@/features/outreach/growth-data';
 import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { useWorkspace, useAction, Heading, Empty, when } from '@/features/outreach/ui';
@@ -13,29 +16,33 @@ export const Route = createFileRoute('/_authenticated/replies')({
 });
 
 const LABELS = ['interested', 'not interested', 'follow up later'] as const;
+const AI: Record<string, string> = { interested: '🔥 Interested', question: '❓ Question', not_interested: '👎 Not interested', unsubscribe: '🚫 Unsubscribe', out_of_office: '🏖 Out of office', wrong_person: '↪ Wrong person', other: '• Other' };
+type R = { ai_category?: string | null; ai_summary?: string | null };
 type Thread = Awaited<ReturnType<typeof getThread>>;
 
 function Page() {
   const data = useWorkspace();
   const { run, busy } = useAction();
-  const [filter, setFilter] = useState<'all' | 'unread' | (typeof LABELS)[number]>('all');
+  const [filter, setFilter] = useState<string>('all');
   const [selected, setSelected] = useState<string | null>(null);
-  const replies = data.replies.filter(r => filter === 'all' || (filter === 'unread' ? r.unread : r.label === filter));
+  const rank = (r: R) => ['interested', 'question'].includes(r.ai_category ?? '') ? 0 : 1;
+  const replies = data.replies.filter(r => filter === 'all' || (filter === 'unread' ? r.unread : filter.startsWith('ai:') ? (r as R).ai_category === filter.slice(3) : r.label === filter)).sort((a, b) => rank(a as R) - rank(b as R));
   const inboxEmail = (id: string) => data.inboxes.find(i => i.id === id)?.email ?? '';
 
   return (
     <Shell title="Replies" unread={data.stats['unread'] ?? 0}>
       <Heading eyebrow="CONVERSATIONS" title="Replies from all inboxes" text="Only real replies land here. Auto-replies and bounces are filtered out, and follow-ups stop automatically."
         action={<button className="button secondary" disabled={busy} onClick={() => run(() => runEngineNow(), r => `Checked inboxes. ${r.replies.join(' · ') || 'Nothing new.'}`)}><RefreshCw size={15} />{busy ? 'Checking…' : 'Check now'}</button>} />
-      <div className="check-group">{(['all', 'unread', ...LABELS] as const).map(f => <label key={f}><input type="radio" name="filter" checked={filter === f} onChange={() => setFilter(f)} />{f}</label>)}</div>
+      <div className="check-group">{['all', 'unread', 'ai:interested', 'ai:question', 'ai:not_interested', 'ai:out_of_office', ...LABELS.slice(2)].map(f => <label key={f}><input type="radio" name="filter" checked={filter === f} onChange={() => setFilter(f)} />{f.startsWith('ai:') ? AI[f.slice(3)] : f}</label>)}</div>
       <section className="panel">
         {replies.length === 0 ? <Empty icon={<MessagesSquare size={24} />} title="No replies yet" text="When someone answers one of your campaign emails, it shows up here." /> : (
           <div className="reply-layout">
             <div className="reply-list">{replies.map(r => (
               <button key={r.id} className={selected === r.id ? 'selected' : ''} onClick={() => setSelected(r.id)}>
                 <strong>{r.unread && '● '}{r.from_email}</strong>
+                {(r as R).ai_category && <span className="subtle-chip">{AI[(r as R).ai_category!] ?? (r as R).ai_category}</span>}
                 <p>{r.subject}</p>
-                <p>{r.body.slice(0, 90)}</p>
+                <p>{(r as R).ai_summary || r.body.slice(0, 90)}</p>
                 <small className="variable-help">{when(r.received_at)} · to {inboxEmail(r.inbox_id)}{r.label ? ` · ${r.label}` : ''}</small>
               </button>))}
             </div>
@@ -51,6 +58,8 @@ function ThreadView({ id }: { id: string }) {
   const { run, busy } = useAction();
   const [thread, setThread] = useState<Thread | null>(null);
   const [body, setBody] = useState('');
+  const templates = useQuery(settingsOptions()).data?.templates ?? [];
+  const [drafting, setDrafting] = useState(false);
   const load = () => getThread({ data: { id } }).then(setThread).catch(() => setThread(null));
   useEffect(() => { load(); }, [id]);
   if (!thread) return <div className="reply-thread"><p className="variable-help">Loading conversation…</p></div>;
@@ -58,9 +67,14 @@ function ThreadView({ id }: { id: string }) {
   return (
     <div className="reply-thread">
       <h2>{r.subject || '(no subject)'}</h2>
+      {(r as R).ai_category && <p className="variable-help"><b>{AI[(r as R).ai_category!]}</b>{(r as R).ai_summary ? ` — ${(r as R).ai_summary}` : ''}</p>}
       <div className="check-group">{LABELS.map(l => <label key={l}><input type="radio" name="label" checked={r.label === l} onChange={() => run(() => updateRecord({ data: { kind: 'reply', id: r.id, label: l, unread: false } }), `Marked ${l}`).then(load)} />{l}</label>)}</div>
       {thread.items.map(m => <div className="thread-message" key={m.id} style={m.mine ? { background: 'var(--muted)' } : undefined}><strong>{m.mine ? 'You' : r.from_email} · {when(m.at)}</strong>{m.body}</div>)}
       <form onSubmit={async e => { e.preventDefault(); const ok = await run(() => replyToEmail({ data: { id: r.id, body } }), 'Reply sent'); if (ok) { setBody(''); load(); } }}>
+        <div className="toolbar" style={{ justifyContent: 'flex-start', marginBottom: 8 }}>
+          <button type="button" className="button secondary" disabled={drafting} onClick={async () => { setDrafting(true); const d = await run(() => aiDraftReply({ data: { id: r.id } })); if (d) setBody(d.draft); setDrafting(false); }}><Sparkles size={14} />{drafting ? 'Writing…' : 'AI draft'}</button>
+          {templates.length > 0 && <select className="search-input" style={{ maxWidth: 220 }} value="" onChange={e => { const t = templates.find(x => x.id === e.target.value); if (t) setBody(b => (b ? `${b}\n\n` : '') + t.body); }}><option value="">Insert template…</option>{templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>}
+        </div>
         <label className="form-field">Your reply<textarea required rows={6} value={body} onChange={e => setBody(e.target.value)} placeholder={`Reply to ${r.from_email}…`} /></label>
         <button className="button primary" disabled={busy || !body.trim()}><Send size={14} />{busy ? 'Sending…' : 'Send reply'}</button>
       </form>
