@@ -1,5 +1,7 @@
-import { createFileRoute } from '@tanstack/react-router';
-import { Dashboard } from '@/features/outreach/dashboard';
+import { createFileRoute, redirect } from '@tanstack/react-router';
 import { pageHead } from '@/features/outreach/data';
-export const Route=createFileRoute('/')({head:()=>pageHead('Dashboard'),component:Index});
-function Index(){return <Dashboard guest/>;}
+
+export const Route = createFileRoute('/')({
+  head: () => pageHead('Dashboard'),
+  beforeLoad: () => { throw redirect({ to: '/dashboard' }); },
+});
