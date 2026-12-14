@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
 import { supabaseAdmin as admin } from '@/integrations/supabase/client.server';
 import { sendMail, readGmail, mailError } from './mail.server';
-import { personalize, randomGap, classifyReply } from './outreach-rules';
+import { personalize, classifyReply } from './outreach-rules';
 
 type Db = SupabaseClient<Database>;
 type Row<T extends keyof Database['public']['Tables']> = Database['public']['Tables'][T]['Row'];
@@ -73,49 +73,49 @@ export async function loadThread(db: Db, replyId: string) {
   return { reply, items };
 }
 
-/* ---------------- Sending engine ---------------- */
+/* ---------------- Sending engine ----------------
+ * Round-robin "spread" sending: every inbox in a campaign has its own slot time
+ * (campaign_inboxes.next_send_at). When a slot is due, that inbox sends ONE email,
+ * then its slot moves forward by the campaign's interval. Slots are staggered at
+ * launch, so inboxes take turns: A, B, C, A, B, C... until the target is reached.
+ */
 
-export async function runScheduler(budgetMs = 25000) {
+type Claim = { enrollment: Row<'enrollments'>; contact: Row<'contacts'>; steps: Row<'campaign_steps'>[]; inbox: Row<'inboxes'>; campaign: Row<'campaigns'>; password: string };
+const rpc = admin.rpc as unknown as <T>(fn: string, args?: object) => Promise<{ data: T | null; error: { message: string } | null }>;
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+export async function runScheduler(budgetMs = 40000, lanes = 4) {
   const started = Date.now();
   const log: string[] = [];
-  const { data: campaigns } = await admin.from('campaigns').select('*').eq('state', 'active');
-  for (const campaign of campaigns ?? []) {
-    if (Date.now() - started > budgetMs) break;
-    const [{ data: steps }, { data: links }] = await Promise.all([
-      admin.from('campaign_steps').select('*').eq('campaign_id', campaign.id).order('position'),
-      admin.from('campaign_inboxes').select('inbox_id').eq('campaign_id', campaign.id),
-    ]);
-    const inboxIds = (links ?? []).map(l => l.inbox_id);
-    if (!steps?.length || !inboxIds.length) continue;
-    const { data: inboxes } = await admin.from('inboxes').select('*').in('id', inboxIds).eq('active', true).eq('status', 'connected').lte('next_send_at', new Date().toISOString());
-    let available = [...(inboxes ?? [])].sort(() => Math.random() - 0.5);
-    if (!available.length) continue;
-
-    const { data: due } = await admin.from('enrollments').select('*').eq('campaign_id', campaign.id).eq('status', 'pending').lte('due_at', new Date().toISOString()).order('due_at').limit(40);
-    for (const enrollment of due ?? []) {
-      if (!available.length || Date.now() - started > budgetMs) break;
-      const inbox = enrollment.inbox_id ? available.find(i => i.id === enrollment.inbox_id) : available[0];
-      if (!inbox) continue; // follow-up must come from the same inbox; it is busy this round
-      const gap = randomGap(campaign.min_gap, campaign.max_gap);
-      const { data: claimed } = await admin.rpc('claim_send', { p_enrollment: enrollment.id, p_inbox: inbox.id, p_gap: gap });
-      available = available.filter(i => i.id !== inbox.id);
-      if (!claimed) continue;
-      const result = await sendStep(campaign, steps, enrollment, inbox);
-      log.push(`${inbox.email} → ${result}`);
+  while (Date.now() - started < budgetMs) {
+    const { data: slots, error } = await rpc<{ campaign_id: string; inbox_id: string }[]>('due_send_slots', { p_limit: lanes * 3 });
+    if (error) { log.push(`error: ${error.message}`); break; }
+    if (!slots?.length) {
+      const { data: wait } = await rpc<number>('seconds_until_next_slot');
+      const ms = wait == null ? Infinity : Math.max(500, wait * 1000);
+      if (Date.now() - started + ms > budgetMs) break;
+      await sleep(ms);
+      continue;
+    }
+    // Run up to `lanes` inboxes at the same time; each sends exactly one email per slot.
+    for (let i = 0; i < slots.length; i += lanes) {
+      const batch = slots.slice(i, i + lanes);
+      const results = await Promise.all(batch.map(async slot => {
+        const { data: claim } = await rpc<Claim>('claim_send_slot', { p_campaign: slot.campaign_id, p_inbox: slot.inbox_id });
+        if (!claim) return null;
+        return sendStep(claim);
+      }));
+      for (const r of results) if (r) log.push(r);
+      if (Date.now() - started > budgetMs) break;
     }
   }
-  // Mark finished campaigns as completed.
-  for (const campaign of campaigns ?? []) {
-    const { count } = await admin.from('enrollments').select('id', { count: 'exact', head: true }).eq('campaign_id', campaign.id).in('status', ['pending', 'sending']);
-    if (count === 0) await admin.from('campaigns').update({ state: 'completed' }).eq('id', campaign.id).eq('state', 'active');
-  }
+  await rpc('complete_finished_campaigns');
   return log;
 }
 
-async function sendStep(campaign: Row<'campaigns'>, steps: Row<'campaign_steps'>[], enrollment: Row<'enrollments'>, inbox: Row<'inboxes'>) {
+async function sendStep({ enrollment, contact, steps, inbox, campaign, password }: Claim) {
   const step = steps.find(s => s.position === enrollment.step_position);
-  const { data: contact } = await admin.from('contacts').select('*').eq('id', enrollment.contact_id).single();
-  if (!step || !contact) {
+  if (!step) {
     await admin.from('enrollments').update({ status: 'completed' }).eq('id', enrollment.id);
     return 'nothing left to send';
   }
@@ -126,20 +126,21 @@ async function sendStep(campaign: Row<'campaigns'>, steps: Row<'campaign_steps'>
   const messageId = newMessageId(inbox.email);
   const references = [enrollment.references_header, enrollment.last_message_id].filter(Boolean).join(' ').trim();
   try {
-    const password = await passwordFor(inbox.id);
     await sendMail(inbox, password, { to: contact.email, subject, body, messageId, ...(enrollment.last_message_id ? { inReplyTo: enrollment.last_message_id, references } : {}) });
   } catch (error) {
     const message = mailError(error);
     await admin.from('enrollments').update({ status: 'error', error_message: message }).eq('id', enrollment.id);
     if (isAuthFailure(error)) await admin.from('inboxes').update({ status: 'error', error_message: message }).eq('id', inbox.id);
-    return `failed: ${message}`;
+    return `${inbox.email} failed: ${message}`;
   }
-  await admin.from('sent_emails').insert({ user_id: enrollment.user_id, inbox_id: inbox.id, campaign_id: campaign.id, contact_id: contact.id, enrollment_id: enrollment.id, step_position: step.position, recipient: contact.email, subject, body, message_id: messageId, in_reply_to: enrollment.last_message_id, references_header: references });
   const next = steps.find(s => s.position === step.position + 1);
-  await admin.from('enrollments').update(next
-    ? { status: 'pending', step_position: next.position, due_at: new Date(Date.now() + next.wait_days * 86400000).toISOString(), last_message_id: messageId, references_header: references ? `${references} ${messageId}` : messageId, thread_subject: firstSubject, error_message: null }
-    : { status: 'completed', last_message_id: messageId, thread_subject: firstSubject, error_message: null }).eq('id', enrollment.id);
-  return `sent step ${step.position + 1} to ${contact.email}`;
+  await Promise.all([
+    admin.from('sent_emails').insert({ user_id: enrollment.user_id, inbox_id: inbox.id, campaign_id: campaign.id, contact_id: contact.id, enrollment_id: enrollment.id, step_position: step.position, recipient: contact.email, subject, body, message_id: messageId, in_reply_to: enrollment.last_message_id, references_header: references }),
+    admin.from('enrollments').update(next
+      ? { status: 'pending', step_position: next.position, due_at: new Date(Date.now() + next.wait_days * 86400000).toISOString(), last_message_id: messageId, references_header: references ? `${references} ${messageId}` : messageId, thread_subject: firstSubject, error_message: null }
+      : { status: 'completed', last_message_id: messageId, thread_subject: firstSubject, error_message: null }).eq('id', enrollment.id),
+  ]);
+  return `${inbox.email} → ${contact.email} (email ${step.position + 1})`;
 }
 
 /* ---------------- Reply detection ---------------- */
