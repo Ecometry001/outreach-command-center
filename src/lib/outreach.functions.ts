@@ -1,0 +1,40 @@
+import { createServerFn } from '@tanstack/react-start';
+import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
+import { z } from 'zod';
+import { inboxSchema,contactSchema,campaignSchema } from './outreach.schemas';
+
+export const getWorkspace=createServerFn({method:'GET'}).middleware([requireSupabaseAuth]).handler(async({context})=>{
+  const db=context.supabase;
+  const results=await Promise.all([db.rpc('workspace_stats',{p_days:7}),db.rpc('workspace_stats',{p_days:1}),db.from('inboxes').select('*').order('created_at',{ascending:false}).limit(200),db.from('contact_lists').select('*,contacts(count)').order('created_at',{ascending:false}).limit(200),db.from('contacts').select('*').order('created_at',{ascending:false}).limit(200),db.from('campaigns').select('*,campaign_steps(*),campaign_lists(list_id),campaign_inboxes(inbox_id),sent_emails(count),replies(count)').order('created_at',{ascending:false}).limit(200),db.from('replies').select('*').order('received_at',{ascending:false}).limit(100),db.from('sent_emails').select('*').order('sent_at',{ascending:false}).limit(100)]);
+  for(const r of results)if(r.error)throw new Error(r.error.message);
+  return {stats:results[0].data as Record<string,number>,today:results[1].data as Record<string,number>,inboxes:results[2].data??[],lists:results[3].data??[],contacts:results[4].data??[],campaigns:results[5].data??[],replies:results[6].data??[],sent:results[7].data??[]};
+});
+export type Workspace=Awaited<ReturnType<typeof getWorkspace>>;
+export const saveInbox=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>inboxSchema.parse(d)).handler(async({data,context})=>{
+  const owned=await context.supabase.rpc('is_workspace_owner');if(owned.data!==true)throw new Error('Only the workspace owner can add inboxes.');
+  const {supabaseAdmin:db}=await import('@/integrations/supabase/client.server');
+  const {app_password,id,...fields}=data;
+  if(!id&&!app_password)throw new Error('Enter your Google App Password.');
+  if(id){const old=await context.supabase.from('inboxes').select('id').eq('id',id).single();if(old.error)throw new Error('Inbox not found.');}
+  const result=id?await db.from('inboxes').update({...fields,...(app_password?{status:'untested',error_message:null}:{})}).eq('id',id).eq('user_id',context.userId).select('id').single():await db.from('inboxes').insert({...fields,user_id:context.userId}).select('id').single();
+  if(result.error)throw new Error(result.error.code==='23505'?'This Gmail inbox is already added.':result.error.message);
+  if(app_password){const secret=await db.from('inbox_secrets').upsert({inbox_id:result.data.id,user_id:context.userId,app_password});if(secret.error){if(!id)await db.from('inboxes').delete().eq('id',result.data.id);throw new Error('Your password could not be saved. Please try again.');}}
+  return {id:result.data.id};
+});
+export const testInbox=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({id:z.string().uuid()}).parse(d)).handler(async({data,context})=>{
+  const inbox=await context.supabase.from('inboxes').select('*').eq('id',data.id).single();if(inbox.error)throw new Error('Inbox not found.');
+  const {supabaseAdmin:db}=await import('@/integrations/supabase/client.server');const secret=await db.from('inbox_secrets').select('app_password').eq('inbox_id',data.id).eq('user_id',context.userId).single();if(secret.error)throw new Error('Save a Google App Password first.');
+  const {testGmail,mailError}=await import('./mail.server');
+  let message:string|null=null;try{await testGmail(inbox.data.email,secret.data.app_password);}catch(error){message=mailError(error);}
+  const updated=await context.supabase.from('inboxes').update({status:message?'error':'connected',error_message:message}).eq('id',data.id);if(updated.error)throw new Error(updated.error.message);
+  return {connected:!message,message:message??'SMTP and IMAP connected successfully.'};
+});
+export const saveList=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({name:z.string().trim().min(1).max(160)}).parse(d)).handler(async({data,context})=>{const result=await context.supabase.from('contact_lists').insert({...data,user_id:context.userId}).select('id').single();if(result.error)throw new Error(result.error.message);return result.data;});
+export const addContacts=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({list_id:z.string().uuid(),contacts:z.array(contactSchema).min(1).max(1000)}).parse(d)).handler(async({data,context})=>{const list=await context.supabase.from('contact_lists').select('id').eq('id',data.list_id).single();if(list.error)throw new Error('List not found.');const unique=[...new Map(data.contacts.map(c=>[c.email,c])).values()];const result=await context.supabase.from('contacts').upsert(unique.map(c=>({...c,list_id:data.list_id,user_id:context.userId})),{onConflict:'list_id,email',ignoreDuplicates:true}).select('id');if(result.error)throw new Error(result.error.message);return {added:result.data.length,duplicates:data.contacts.length-result.data.length};});
+export const saveCampaign=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>campaignSchema.parse(d)).handler(async({data,context})=>{
+  const {saveCampaignTransaction}=await import('./outreach.server');return saveCampaignTransaction(context.supabase,context.userId,data);
+});
+export const campaignState=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({id:z.string().uuid(),state:z.enum(['active','paused'])}).parse(d)).handler(async({data,context})=>{const {changeCampaignState}=await import('./outreach.server');return changeCampaignState(context.supabase,context.userId,data.id,data.state);});
+export const updateRecord=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.discriminatedUnion('kind',[z.object({kind:z.literal('inbox'),id:z.string().uuid(),active:z.boolean()}),z.object({kind:z.literal('reply'),id:z.string().uuid(),label:z.enum(['interested','not interested','follow up later']).nullable(),unread:z.boolean()}),z.object({kind:z.literal('contact'),id:z.string().uuid(),status:z.enum(['active','replied','bounced','unsubscribed'])})]).parse(d)).handler(async({data,context})=>{const table=data.kind==='inbox'?'inboxes':data.kind==='reply'?'replies':'contacts';const patch=data.kind==='inbox'?{active:data.active}:data.kind==='reply'?{label:data.label,unread:data.unread}:{status:data.status};const result=await context.supabase.from(table).update(patch).eq('id',data.id);if(result.error)throw new Error(result.error.message);return {ok:true};});
+export const deleteRecord=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({table:z.enum(['inboxes','contact_lists','campaigns','contacts']),id:z.string().uuid()}).parse(d)).handler(async({data,context})=>{const result=await context.supabase.from(data.table).delete().eq('id',data.id);if(result.error)throw new Error(result.error.message);return {ok:true};});
+export const replyToEmail=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({id:z.string().uuid(),body:z.string().trim().min(1).max(20000)}).parse(d)).handler(async({data,context})=>{const {sendOwnerReply}=await import('./outreach.server');return sendOwnerReply(context.supabase,context.userId,data.id,data.body);});
