@@ -5,7 +5,7 @@ import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { useWorkspace, useAction, Modal, Heading, Empty } from '@/features/outreach/ui';
 import { saveCampaign, campaignState, deleteRecord, type Workspace } from '@/lib/outreach.functions';
-import { personalize } from '@/lib/outreach-rules';
+import { personalize, spamCheck } from '@/lib/outreach-rules';
 
 export const Route = createFileRoute('/_authenticated/campaigns')({
   head: () => pageHead('Campaigns'),
@@ -13,7 +13,7 @@ export const Route = createFileRoute('/_authenticated/campaigns')({
   component: Page,
 });
 
-type Campaign = Workspace['campaigns'][number] & { campaign_steps: { position: number; wait_days: number; subject: string; body: string }[]; campaign_lists: { list_id: string }[]; campaign_inboxes: { inbox_id: string }[]; sent_emails: { count: number }[]; replies: { count: number }[] };
+type Campaign = Workspace['campaigns'][number] & { campaign_steps: { position: number; wait_days: number; subject: string; body: string }[]; campaign_lists: { list_id: string }[]; campaign_inboxes: { inbox_id: string }[]; sent_emails: { count: number }[]; replies: { count: number }[]; send_target?: number | null; duration_minutes?: number; interval_seconds?: number };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function Page() {
@@ -33,7 +33,7 @@ function Page() {
             const sent = c.sent_emails?.[0]?.count ?? 0, replies = c.replies?.[0]?.count ?? 0;
             return (
               <section className="panel record-card" key={c.id}>
-                <div className="record-card-header"><span className="stat-icon violet"><Send size={17} /></span><div><h3>{c.name}</h3><p>{c.campaign_steps.length} steps · {c.campaign_inboxes.length} inboxes · {c.campaign_lists.length} lists</p></div><span className={`status ${c.state === 'active' ? 'active' : ''}`}>{c.state}</span></div>
+                <div className="record-card-header"><span className="stat-icon violet"><Send size={17} /></span><div><h3>{c.name}</h3><p>{c.campaign_steps.length} steps · {c.campaign_inboxes.length} inboxes · {c.send_target ? `${c.send_target} emails` : 'all contacts'} in {fmtMinutes(c.duration_minutes ?? 60)}</p></div><span className={`status ${c.state === 'active' ? 'active' : ''}`}>{c.state}</span></div>
                 <div className="record-card-body"><span>Sent <strong>{sent}</strong></span><span>Replies <strong>{replies}</strong></span><span>Reply rate <strong>{sent ? ((replies / sent) * 100).toFixed(1) : '0'}%</strong></span></div>
                 <div className="record-actions">
                   {c.state === 'active' ? <button className="button secondary" disabled={busy} onClick={() => run(() => campaignState({ data: { id: c.id, state: 'paused' } }), 'Campaign paused')}><Pause size={14} />Pause</button>
@@ -60,11 +60,13 @@ function CampaignForm({ campaign, onClose }: { campaign: Campaign | null; onClos
     list_ids: campaign?.campaign_lists.map(l => l.list_id) ?? [],
     inbox_ids: campaign?.campaign_inboxes.map(i => i.inbox_id) ?? data.inboxes.filter(i => i.status === 'connected').map(i => i.id),
     timezone: campaign?.timezone ?? 'Africa/Lagos',
-    days: campaign?.days ?? [1, 2, 3, 4, 5],
-    start_hour: campaign?.start_hour ?? 9,
-    end_hour: campaign?.end_hour ?? 17,
-    min_gap: campaign?.min_gap ?? 3,
-    max_gap: campaign?.max_gap ?? 8,
+    days: campaign?.days ?? [0, 1, 2, 3, 4, 5, 6],
+    start_hour: campaign?.start_hour ?? 0,
+    end_hour: campaign?.end_hour ?? 24,
+    min_gap: 1,
+    max_gap: 1,
+    send_target: campaign?.send_target ?? null as number | null,
+    duration_minutes: campaign?.duration_minutes ?? 60,
     steps: campaign?.campaign_steps.length ? [...campaign.campaign_steps].sort((a, b) => a.position - b.position).map(s => ({ wait_days: s.wait_days, subject: s.subject, body: s.body }))
       : [{ wait_days: 0, subject: 'Quick question about {{company|your store}}', body: '{Hi|Hey} {{first_name|there}},\n\n' }, { wait_days: 3, subject: 'follow-up', body: 'Hi {{first_name|there}}, just bumping this up in case it got buried.\n' }],
   });
@@ -92,15 +94,17 @@ function CampaignForm({ campaign, onClose }: { campaign: Campaign | null; onClos
         <div className="field-heading">Send from these inboxes (rotates between them)</div>
         <div className="check-group">{data.inboxes.length ? data.inboxes.map(i => <label key={i.id}><input type="checkbox" checked={f.inbox_ids.includes(i.id)} onChange={() => toggle('inbox_ids', i.id)} />{i.email}{i.status !== 'connected' && ' (not connected)'}</label>) : <p className="variable-help">Add an inbox first.</p>}</div>
 
-        <div className="field-heading">Sending window</div>
-        <div className="check-group">{DAYS.map((d, i) => <label key={d}><input type="checkbox" checked={f.days.includes(i)} onChange={() => toggle('days', i)} />{d}</label>)}</div>
-        <div className="form-grid">
-          <label className="form-field">Start hour<input type="number" min={0} max={23} value={f.start_hour} onChange={e => setF({ ...f, start_hour: Number(e.target.value) })} /></label>
-          <label className="form-field">End hour<input type="number" min={1} max={24} value={f.end_hour} onChange={e => setF({ ...f, end_hour: Number(e.target.value) })} /></label>
-          <label className="form-field">Min minutes between sends<input type="number" min={1} max={120} value={f.min_gap} onChange={e => setF({ ...f, min_gap: Number(e.target.value) })} /></label>
-          <label className="form-field">Max minutes between sends<input type="number" min={1} max={120} value={f.max_gap} onChange={e => setF({ ...f, max_gap: Number(e.target.value) })} /></label>
-        </div>
-        <label className="form-field">Timezone<input value={f.timezone} onChange={e => setF({ ...f, timezone: e.target.value })} /><small>For example Africa/Lagos, America/New_York, Europe/London.</small></label>
+        <SpeedPlanner f={f} setF={setF} />
+
+        <details style={{ margin: '8px 0 14px' }}>
+          <summary className="variable-help" style={{ cursor: 'pointer' }}>Advanced: only send on certain days or hours (default: any time)</summary>
+          <div className="check-group" style={{ marginTop: 12 }}>{DAYS.map((d, i) => <label key={d}><input type="checkbox" checked={f.days.includes(i)} onChange={() => toggle('days', i)} />{d}</label>)}</div>
+          <div className="form-grid">
+            <label className="form-field">From hour (0–23)<input type="number" min={0} max={23} value={f.start_hour} onChange={e => setF({ ...f, start_hour: Number(e.target.value) })} /></label>
+            <label className="form-field">To hour (1–24)<input type="number" min={1} max={24} value={f.end_hour} onChange={e => setF({ ...f, end_hour: Number(e.target.value) })} /></label>
+          </div>
+          <label className="form-field">Timezone<input value={f.timezone} onChange={e => setF({ ...f, timezone: e.target.value })} /><small>For example Africa/Lagos, America/New_York, Europe/London.</small></label>
+        </details>
 
         <div className="field-heading">Sequence</div>
         <p className="variable-help">Variables: {'{{first_name}}'}, {'{{last_name}}'}, {'{{company}}'}, {'{{website}}'}, any CSV column, with a fallback like {'{{first_name|there}}'}. Spin text with {'{Hi|Hello|Hey}'}. Follow-ups are sent as replies in the same thread.</p>
@@ -116,7 +120,7 @@ function CampaignForm({ campaign, onClose }: { campaign: Campaign | null; onClos
             {i === 0 ? <label className="form-field">Subject<input required value={s.subject} onChange={e => setStep(i, { subject: e.target.value })} /></label>
               : <input type="hidden" value={s.subject} />}
             <label className="form-field">Message<textarea required rows={7} value={s.body} onChange={e => setStep(i, { body: e.target.value })} /></label>
-            {preview === i && <div className="preview-box"><strong>{i === 0 ? personalize(s.subject, fields) : `Re: ${personalize(f.steps[0]?.subject ?? '', fields)}`}</strong>{'\n\n'}{personalize(s.body, fields)}{!sample && '\n\n(Add contacts to preview with real data.)'}</div>}
+            {preview === i && <div className="preview-box"><strong>{i === 0 ? personalize(s.subject, fields) : `Re: ${personalize(f.steps[0]?.subject ?? '', fields)}`}</strong>{'\n\n'}{personalize(s.body, fields)}{!sample && '\n\n(Add contacts to preview with real data.)'}{'\n\n'}<span className="variable-help">Inbox score {spamCheck(i === 0 ? s.subject : f.steps[0]?.subject ?? '', s.body).score}/10{spamCheck(i === 0 ? s.subject : f.steps[0]?.subject ?? '', s.body).warnings.map(w => `\n• ${w}`).join('')}</span></div>}
           </div>
         ))}
         <button type="button" className="button secondary" onClick={() => setF({ ...f, steps: [...f.steps, { wait_days: 3, subject: 'follow-up', body: '' }] })}><Plus size={14} />Add follow-up</button>
@@ -125,4 +129,50 @@ function CampaignForm({ campaign, onClose }: { campaign: Campaign | null; onClos
       </form>
     </Modal>
   );
+}
+
+const fmtMinutes = (m: number) => (m < 60 ? `${m} min` : m % 60 === 0 ? `${m / 60} h` : `${Math.floor(m / 60)} h ${m % 60} min`);
+
+type SpeedForm = { list_ids: string[]; inbox_ids: string[]; send_target: number | null; duration_minutes: number };
+function SpeedPlanner<T extends SpeedForm>({ f, setF }: { f: T; setF: (v: T) => void }) {
+  const data = useWorkspace();
+  const [unit, setUnit] = useState<'minutes' | 'hours'>(f.duration_minutes % 60 === 0 && f.duration_minutes >= 60 ? 'hours' : 'minutes');
+  const available = data.lists.filter(l => f.list_ids.includes(l.id)).reduce((n, l) => n + ((l as unknown as { contacts?: { count: number }[] }).contacts?.[0]?.count ?? 0), 0);
+  const inboxes = data.inboxes.filter(i => f.inbox_ids.includes(i.id));
+  const n = Math.max(1, inboxes.length);
+  const total = Math.min(f.send_target ?? available, available || (f.send_target ?? 0));
+  const perInbox = Math.ceil(total / n);
+  const rawInterval = total ? (f.duration_minutes * 60 * n) / total : 0;
+  const interval = Math.max(5, rawInterval);
+  const gap = interval / n;
+  const finish = total ? (perInbox * interval) / 60 : 0;
+  const lowestLimit = inboxes.length ? Math.min(...inboxes.map(i => i.daily_limit)) : 0;
+  const shown = unit === 'hours' ? f.duration_minutes / 60 : f.duration_minutes;
+  const warnings: string[] = [];
+  if (rawInterval && rawInterval < 5) warnings.push(`That’s faster than one email every 5 seconds per inbox, so it will take about ${fmtMinutes(Math.ceil(finish))}. Add more inboxes to go faster.`);
+  if (lowestLimit && perInbox > lowestLimit) warnings.push(`Each inbox would send ${perInbox}, but an inbox’s daily limit is ${lowestLimit}. The rest continues tomorrow — raise the limit on the Inboxes page or add inboxes.`);
+  if (perInbox > 500) warnings.push('Gmail allows about 500 emails per account per day. Add more inboxes for this volume.');
+  if (perInbox > 100) warnings.push('Sending 100+ cold emails a day from one Gmail risks the account being limited or locked. More inboxes = safer.');
+  return <>
+    <div className="field-heading">How many and how fast</div>
+    <div className="form-grid">
+      <label className="form-field">Emails to send<input type="number" min={1} value={f.send_target ?? ''} placeholder={`All ${available} contacts`} onChange={e => setF({ ...f, send_target: e.target.value ? Number(e.target.value) : null })} /><small>Leave empty to send to everyone in the selected lists.</small></label>
+      <label className="form-field">Spread over
+        <span style={{ display: 'flex', gap: 8 }}>
+          <input type="number" min={1} value={shown} onChange={e => setF({ ...f, duration_minutes: Math.max(1, Math.round(Number(e.target.value || 1) * (unit === 'hours' ? 60 : 1))) })} />
+          <select value={unit} onChange={e => { const u = e.target.value as 'minutes' | 'hours'; setUnit(u); setF({ ...f, duration_minutes: u === 'hours' ? Math.max(60, Math.round(f.duration_minutes / 60) * 60) : f.duration_minutes }); }} style={{ maxWidth: 120 }}><option value="minutes">minutes</option><option value="hours">hours</option></select>
+        </span>
+      </label>
+    </div>
+    {total > 0 ? (
+      <div className="preview-box" style={{ marginTop: 0 }}>
+        <strong>Plan:</strong> {total} emails from {inboxes.length || 0} inbox{inboxes.length === 1 ? '' : 'es'}, taking turns (inbox 1, inbox 2 … then back to inbox 1).{'\n'}
+        • Each inbox sends about <b>{perInbox}</b>, one every <b>{Math.round(interval)} s</b>{'\n'}
+        • An email goes out roughly every <b>{gap < 1 ? gap.toFixed(1) : Math.round(gap)} s</b> overall{'\n'}
+        • Done in about <b>{fmtMinutes(Math.max(1, Math.ceil(finish)))}</b>{'\n'}
+        • Follow-ups go out on their own day schedule, from the same inbox, as replies in the same thread
+        {warnings.length > 0 && <span className="error-note" style={{ display: 'block' }}>{warnings.map(w => `\n⚠ ${w}`).join('')}</span>}
+      </div>
+    ) : <p className="variable-help">Select a list with contacts to see the sending plan.</p>}
+  </>;
 }
