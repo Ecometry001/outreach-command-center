@@ -23,3 +23,26 @@ export function parseCsv(text: string): string[][] {
   if(quoted)throw new Error('The CSV contains an unclosed quotation mark.');
   row.push(cell);if(row.some(Boolean))rows.push(row);return rows;
 }
+
+const SPAM_WORDS = ['free','guarantee','guaranteed','100%','act now','urgent','limited time','click here','buy now','cash','winner','congratulations','risk-free','no obligation','earn money','make money','double your','best price','cheap','discount','% off','order now','special promotion','this isn\'t spam','dear friend','increase sales','increase traffic','amazing','incredible deal','once in a lifetime','apply now','call now','get paid','extra income','lowest price','no cost','save big','unsubscribe'];
+
+/** Quick content check for things that commonly push cold emails into spam. */
+export function spamCheck(subject: string, body: string) {
+  const text = `${subject}\n${body}`;
+  const lower = text.toLowerCase();
+  const warnings: string[] = [];
+  const words = SPAM_WORDS.filter(w => lower.includes(w));
+  if (words.length) warnings.push(`Spam-trigger words: ${words.slice(0, 6).join(', ')}`);
+  const links = (text.match(/https?:\/\/|www\.|\b[a-z0-9-]+\.(com|net|org|io|co|shop|store|app)\b/gi) ?? []).length;
+  if (links > 0) warnings.push(`${links} link${links > 1 ? 's' : ''} found — first emails without links land in the inbox more often`);
+  if (/[A-Z]{5,}/.test(text.replace(/\{\{[^}]*\}\}/g, ''))) warnings.push('Words in ALL CAPS');
+  if ((text.match(/!/g) ?? []).length > 2) warnings.push('Too many exclamation marks');
+  if (/\$\d|£\d|€\d|₦\d/.test(text)) warnings.push('Money amounts in the email');
+  const wordCount = body.trim().split(/\s+/).filter(Boolean).length;
+  if (wordCount > 150) warnings.push(`Long email (${wordCount} words) — under 120 works best`);
+  if (wordCount < 15) warnings.push('Very short email — add a sentence or two of real context');
+  if (subject.length > 60) warnings.push('Long subject line — keep it under 50 characters');
+  if (/\{\{|\}\}/.test(text) === false && wordCount > 0 && !/\b(you|your)\b/i.test(body)) warnings.push('Not personal — use {{first_name}} or {{company}}');
+  const score = Math.max(0, 10 - warnings.length * 2);
+  return { score, warnings };
+}
