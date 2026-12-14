@@ -46,6 +46,7 @@ function Page() {
                 <span className={`status ${inbox.status}`}>{inbox.status === 'connected' ? 'Connected' : inbox.status === 'error' ? 'Error' : 'Not tested'}</span>
               </div>
               {inbox.error_message && <p className="error-note">{inbox.error_message}</p>}
+              {(inbox as { paused_reason?: string | null }).paused_reason && !inbox.active && <p className="error-note">⚠ {(inbox as { paused_reason?: string | null }).paused_reason}</p>}
               <div className="record-card-body"><span>Sent today</span><strong>{sentToday(inbox.id)} / {inbox.daily_limit}</strong></div>
               <div className="progress-track"><i style={{ width: `${Math.min(100, (sentToday(inbox.id) / inbox.daily_limit) * 100)}%` }} /></div>
               <p className="variable-help">Last reply check: {when(inbox.last_checked_at)}</p>
@@ -84,22 +85,33 @@ function HelpBox() {
 
 function InboxForm({ inbox, onClose, onSaved }: { inbox: Inbox | null; onClose: () => void; onSaved: (id: string) => void }) {
   const { run, busy } = useAction();
-  const [form, setForm] = useState({ sender_name: inbox?.sender_name ?? '', email: inbox?.email ?? '', app_password: '', daily_limit: inbox?.daily_limit ?? 500, signature: inbox?.signature ?? '', active: inbox?.active ?? true });
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm({ ...form, [k]: k === 'daily_limit' ? Number(e.target.value) : e.target.value });
+  const srv = (inbox ?? {}) as { smtp_host?: string; smtp_port?: number; imap_host?: string; imap_port?: number };
+  const [form, setForm] = useState({ sender_name: inbox?.sender_name ?? '', email: inbox?.email ?? '', app_password: '', daily_limit: inbox?.daily_limit ?? 500, signature: inbox?.signature ?? '', active: inbox?.active ?? true, provider: (srv.smtp_host && srv.smtp_host !== 'smtp.gmail.com' ? 'custom' : 'gmail') as 'gmail' | 'custom', smtp_host: srv.smtp_host ?? 'smtp.gmail.com', smtp_port: srv.smtp_port ?? 465, imap_host: srv.imap_host ?? 'imap.gmail.com', imap_port: srv.imap_port ?? 993 });
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm({ ...form, [k]: ['daily_limit', 'smtp_port', 'imap_port'].includes(k) ? Number(e.target.value) : e.target.value });
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const result = await run(() => saveInbox({ data: { ...form, ...(inbox ? { id: inbox.id } : {}) } }), inbox ? 'Inbox updated' : 'Inbox added — testing the connection…');
     if (result) { onClose(); if (form.app_password) onSaved(result.id); }
   }
   return (
-    <Modal title={inbox ? 'Edit inbox' : 'Add Gmail inbox'} onClose={onClose}>
+    <Modal title={inbox ? 'Edit inbox' : 'Add email inbox'} onClose={onClose}>
       <form onSubmit={submit}>
+        <div className="check-group">
+          <label><input type="radio" name="provider" checked={form.provider === 'gmail'} onChange={() => setForm({ ...form, provider: 'gmail' })} />Gmail or Google Workspace</label>
+          <label><input type="radio" name="provider" checked={form.provider === 'custom'} onChange={() => setForm({ ...form, provider: 'custom', smtp_host: form.smtp_host === 'smtp.gmail.com' ? '' : form.smtp_host, imap_host: form.imap_host === 'imap.gmail.com' ? '' : form.imap_host })} />Other (Zoho, Outlook, Yahoo, custom SMTP)</label>
+        </div>
+        {form.provider === 'custom' && <div className="form-grid">
+          <label className="form-field">SMTP server<input required value={form.smtp_host} onChange={set('smtp_host')} placeholder="smtp.zoho.com" /></label>
+          <label className="form-field">SMTP port (SSL)<input type="number" required value={form.smtp_port} onChange={set('smtp_port')} /><small>Use the SSL port, usually 465.</small></label>
+          <label className="form-field">IMAP server<input required value={form.imap_host} onChange={set('imap_host')} placeholder="imap.zoho.com" /></label>
+          <label className="form-field">IMAP port (SSL)<input type="number" required value={form.imap_port} onChange={set('imap_port')} /></label>
+        </div>}
         <div className="form-grid">
           <label className="form-field">Sender name<input required value={form.sender_name} onChange={set('sender_name')} placeholder="Your name" /></label>
-          <label className="form-field">Gmail address<input required type="email" value={form.email} onChange={set('email')} placeholder="you@gmail.com" disabled={!!inbox} /></label>
+          <label className="form-field">Email address<input required type="email" value={form.email} onChange={set('email')} placeholder="you@yourbrand.com" disabled={!!inbox} /></label>
         </div>
-        <label className="form-field">App Password<input type="password" value={form.app_password} onChange={set('app_password')} placeholder={inbox ? 'Leave empty to keep the current one' : 'abcd efgh ijkl mnop'} required={!inbox} autoComplete="off" /><small>16 letters from Google. Spaces are fine.</small></label>
-        <label className="form-field">Daily send limit<input type="number" min={1} max={500} value={form.daily_limit} onChange={set('daily_limit')} /><small>Gmail’s maximum is about 500 a day. New or cold Gmails are safer at 50–100.</small></label>
+        <label className="form-field">App Password<input type="password" value={form.app_password} onChange={set('app_password')} placeholder={inbox ? 'Leave empty to keep the current one' : 'abcd efgh ijkl mnop'} required={!inbox} autoComplete="off" /><small>{form.provider === 'gmail' ? '16 letters from Google. Spaces are fine.' : 'Your mailbox password or app password from your provider.'}</small></label>
+        <label className="form-field">Daily send limit<input type="number" min={1} max={2000} value={form.daily_limit} onChange={set('daily_limit')} /><small>Gmail’s maximum is about 500 a day. New or cold Gmails are safer at 50–100.</small></label>
         <label className="form-field">Signature (optional)<textarea value={form.signature} onChange={set('signature')} placeholder={'Best,\nYour name'} /></label>
         <div className="modal-actions"><button type="button" className="button secondary" onClick={onClose}>Cancel</button><button className="button primary" disabled={busy}>{busy ? 'Saving…' : 'Save inbox'}</button></div>
       </form>
