@@ -2,7 +2,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
 import { supabaseAdmin as admin } from '@/integrations/supabase/client.server';
-import { sendMail, readGmail, mailError } from './mail.server';
+import { sendMail, readGmail, mailError, warmupMaintain } from './mail.server';
+import { warmupMessage, warmupReply } from './warmup-content';
 import { personalize, classifyReply } from './outreach-rules';
 
 type Db = SupabaseClient<Database>;
@@ -155,13 +156,15 @@ export async function checkReplies(budgetMs = 25000) {
   const started = Date.now();
   const log: string[] = [];
   const { data: inboxes } = await admin.from('inboxes').select('*').eq('active', true).eq('status', 'connected').order('last_checked_at', { ascending: true, nullsFirst: true });
+  const { data: everyInbox } = await admin.from('inboxes').select('email');
+  const own = new Set((everyInbox ?? []).map(i => i.email.toLowerCase()));
   for (const inbox of inboxes ?? []) {
     if (Date.now() - started > budgetMs) break;
     try {
       const password = await passwordFor(inbox.id);
       const result = await readGmail(inbox.email, password, Number(inbox.imap_uid), inbox.imap_validity);
       let saved = 0;
-      for (const { parsed } of result.messages) saved += await handleIncoming(inbox, parsed as never);
+      for (const { parsed } of result.messages) saved += await handleIncoming(inbox, parsed as never, own);
       await admin.from('inboxes').update({ imap_uid: result.uid, imap_validity: result.validity, last_checked_at: new Date().toISOString() }).eq('id', inbox.id);
       log.push(`${inbox.email}: ${result.messages.length} new, ${saved} replies`);
     } catch (error) {
@@ -175,9 +178,9 @@ export async function checkReplies(budgetMs = 25000) {
 
 type Parsed = { from?: { address?: string }; subject?: string; messageId?: string; inReplyTo?: string; references?: string; headers?: { key: string; value: string }[]; text?: string; html?: string; date?: string };
 
-async function handleIncoming(inbox: Row<'inboxes'>, mail: Parsed) {
+async function handleIncoming(inbox: Row<'inboxes'>, mail: Parsed, own: Set<string>) {
   const from = (mail.from?.address ?? '').toLowerCase();
-  if (!from || from === inbox.email.toLowerCase()) return 0;
+  if (!from || own.has(from)) return 0; // our own inboxes (warm-up traffic) are never prospects
   const headers = Object.fromEntries((mail.headers ?? []).map(h => [h.key.toLowerCase(), h.value]));
   const subject = mail.subject ?? '';
   const text = mail.text ?? (mail.html ?? '').replace(/<[^>]+>/g, ' ');
@@ -214,4 +217,137 @@ async function handleIncoming(inbox: Row<'inboxes'>, mail: Parsed) {
   if (error) return 0; // duplicate
   await admin.from('contacts').update({ status: 'replied' }).eq('user_id', inbox.user_id).eq('email', from).eq('status', 'active');
   return 1;
+}
+
+/* ---------------- Inbox warm-up ----------------
+ * Connected inboxes with warm-up on send short, natural emails to your OTHER connected inboxes,
+ * ramping up daily (3, 5, 7 ... up to the inbox's warm-up max). The receiving inbox finds each one,
+ * moves it out of Spam if needed, marks it read + important, and replies to about half of them.
+ * This builds the sending reputation Gmail uses to decide Inbox vs Spam.
+ */
+type WarmInbox = Row<'inboxes'> & { warmup_enabled: boolean; warmup_started_at: string | null; warmup_max_per_day: number };
+type WarmRow = { id: string; user_id: string; from_inbox: string; to_inbox: string; message_id: string; subject: string; is_reply: boolean; sent_at: string; landed: string | null; reply_planned: boolean; replied: boolean };
+const untyped = admin as unknown as SupabaseClient;
+
+function lagosHour(d = new Date()) {
+  return Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Africa/Lagos', hour: 'numeric', hourCycle: 'h23' }).format(d));
+}
+
+export async function runWarmup(budgetMs = 40000) {
+  const started = Date.now();
+  const log: string[] = [];
+  const { data } = await untyped.from('inboxes').select('*').eq('active', true).eq('status', 'connected');
+  const inboxes = (data ?? []) as WarmInbox[];
+  const byId = new Map(inboxes.map(i => [i.id, i]));
+  if (!inboxes.some(i => i.warmup_enabled)) return log;
+  if (inboxes.length < 2) return ['Warm-up needs at least 2 connected inboxes.'];
+
+  // 1) Receiving side: rescue from spam, mark important, reply.
+  const { data: pendingData } = await untyped.from('warmup_emails').select('*').is('landed', null)
+    .lte('sent_at', new Date(Date.now() - 60_000).toISOString()).gte('sent_at', new Date(Date.now() - 3 * 86400000).toISOString()).limit(200);
+  const pending = (pendingData ?? []) as WarmRow[];
+  const groups = new Map<string, WarmRow[]>();
+  for (const row of pending) groups.set(row.to_inbox, [...(groups.get(row.to_inbox) ?? []), row]);
+  for (const [inboxId, rows] of groups) {
+    if (Date.now() - started > budgetMs) break;
+    const inbox = byId.get(inboxId);
+    if (!inbox) continue;
+    try {
+      const found = await warmupMaintain(inbox.email, await passwordFor(inbox.id), rows.map(r => r.message_id));
+      for (const row of rows) {
+        const where = found[row.message_id];
+        const old = Date.now() - new Date(row.sent_at).getTime() > 30 * 60_000;
+        if (where || old) await untyped.from('warmup_emails').update({ landed: where ?? 'unknown', checked_at: new Date().toISOString() }).eq('id', row.id);
+        if (where === 'spam') log.push(`${inbox.email}: rescued a warm-up email from Spam`);
+        const sender = byId.get(row.from_inbox);
+        if (where && row.reply_planned && !row.replied && sender) {
+          const messageId = newMessageId(inbox.email);
+          await sendMail(inbox, await passwordFor(inbox.id), { to: sender.email, subject: withRe(row.subject), body: warmupReply(inbox.sender_name), messageId, inReplyTo: row.message_id, references: row.message_id });
+          await untyped.from('warmup_emails').insert({ user_id: inbox.user_id, from_inbox: inbox.id, to_inbox: sender.id, message_id: messageId, subject: withRe(row.subject), is_reply: true });
+          await untyped.from('warmup_emails').update({ replied: true }).eq('id', row.id);
+        }
+      }
+    } catch (error) {
+      log.push(`${inbox.email}: warm-up check failed (${mailError(error)})`);
+    }
+  }
+
+  // 2) Sending side: spread today's warm-up emails between 7:00 and 21:00 Lagos time.
+  const hour = lagosHour();
+  if (hour < 7 || hour >= 21) return log;
+  const dayStart = new Date(Date.now() - 20 * 3600_000).toISOString();
+  const { data: todayData } = await untyped.from('warmup_emails').select('from_inbox').eq('is_reply', false).gte('sent_at', dayStart);
+  const sentToday = new Map<string, number>();
+  for (const r of (todayData ?? []) as { from_inbox: string }[]) sentToday.set(r.from_inbox, (sentToday.get(r.from_inbox) ?? 0) + 1);
+  for (const inbox of inboxes.filter(i => i.warmup_enabled)) {
+    if (Date.now() - started > budgetMs) break;
+    const day = Math.max(0, Math.floor((Date.now() - new Date(inbox.warmup_started_at ?? Date.now()).getTime()) / 86400000));
+    const target = Math.min(inbox.warmup_max_per_day, 3 + 2 * day);
+    const remaining = target - (sentToday.get(inbox.id) ?? 0);
+    if (remaining <= 0) continue;
+    const ticksLeft = Math.max(1, (21 - hour) * 12);
+    if (Math.random() > remaining / ticksLeft) continue;
+    const others = inboxes.filter(i => i.id !== inbox.id);
+    const to = others[Math.floor(Math.random() * others.length)]!;
+    const { subject, body } = warmupMessage(inbox.sender_name, to.sender_name);
+    const messageId = newMessageId(inbox.email);
+    try {
+      await sendMail(inbox, await passwordFor(inbox.id), { to: to.email, subject, body, messageId });
+      await untyped.from('warmup_emails').insert({ user_id: inbox.user_id, from_inbox: inbox.id, to_inbox: to.id, message_id: messageId, subject, reply_planned: Math.random() < 0.45 });
+      log.push(`${inbox.email} → ${to.email} (warm-up)`);
+    } catch (error) {
+      log.push(`${inbox.email}: warm-up send failed (${mailError(error)})`);
+    }
+  }
+  return log;
+}
+
+/* ---------------- Email verification ----------------
+ * Checks addresses without sending anything: format, disposable domains, and whether the
+ * domain has a mail server (MX record) using public DNS. Invalid contacts are marked "invalid"
+ * so campaigns skip them, which keeps bounce rates (and spam risk) down.
+ */
+const DISPOSABLE = new Set(['mailinator.com', 'guerrillamail.com', '10minutemail.com', 'tempmail.com', 'temp-mail.org', 'yopmail.com', 'trashmail.com', 'getnada.com', 'sharklasers.com', 'dispostable.com', 'maildrop.cc', 'throwawaymail.com', 'fakeinbox.com', 'mintemail.com', 'mohmal.com', 'emailondeck.com']);
+const ROLE = /^(info|admin|support|sales|contact|hello|help|office|team|billing|noreply|no-reply|webmaster|marketing|hr|jobs|careers)@/i;
+const SYNTAX = /^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i;
+
+async function hasMailServer(domain: string) {
+  const ask = async (type: string) => {
+    const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${type}`, { headers: { accept: 'application/dns-json' } });
+    if (!res.ok) throw new Error('DNS lookup failed');
+    const json = await res.json() as { Status: number; Answer?: { type: number; data: string }[] };
+    return json;
+  };
+  const mx = await ask('MX');
+  if (mx.Status === 3) return false; // domain does not exist
+  if (mx.Answer?.some(a => a.type === 15 && !/^0 \.?$/.test(a.data))) return true;
+  const a = await ask('A');
+  return !!a.Answer?.some(r => r.type === 1);
+}
+
+export async function verifyContacts(db: Db, listId: string) {
+  const { data: contacts, error } = await db.from('contacts').select('id,email').eq('list_id', listId).is('email_check' as never, null).limit(300);
+  if (error) throw new Error(error.message);
+  const rows = contacts ?? [];
+  const domains = [...new Set(rows.map(c => c.email.split('@')[1]?.toLowerCase() ?? ''))].filter(Boolean).slice(0, 35);
+  const mail = new Map<string, boolean>();
+  await Promise.all(domains.map(async d => { try { mail.set(d, DISPOSABLE.has(d) ? false : await hasMailServer(d)); } catch { /* try again next round */ } }));
+  const buckets: Record<string, string[]> = { valid: [], role: [], bad_syntax: [], disposable: [], no_mail_server: [] };
+  for (const c of rows) {
+    const domain = c.email.split('@')[1]?.toLowerCase() ?? '';
+    if (!SYNTAX.test(c.email)) buckets['bad_syntax']!.push(c.id);
+    else if (DISPOSABLE.has(domain)) buckets['disposable']!.push(c.id);
+    else if (!mail.has(domain)) continue;
+    else if (!mail.get(domain)) buckets['no_mail_server']!.push(c.id);
+    else buckets[ROLE.test(c.email) ? 'role' : 'valid']!.push(c.id);
+  }
+  const contactsTable = db as unknown as SupabaseClient;
+  for (const [check, ids] of Object.entries(buckets)) {
+    if (!ids.length) continue;
+    const invalid = check === 'bad_syntax' || check === 'disposable' || check === 'no_mail_server';
+    const { error: e } = await contactsTable.from('contacts').update(invalid ? { email_check: check, status: 'invalid' } : { email_check: check }).in('id', ids);
+    if (e) throw new Error(e.message);
+  }
+  const { count } = await contactsTable.from('contacts').select('id', { count: 'exact', head: true }).eq('list_id', listId).is('email_check', null);
+  return { checked: Object.values(buckets).reduce((n, a) => n + a.length, 0), invalid: buckets['bad_syntax']!.length + buckets['disposable']!.length + buckets['no_mail_server']!.length, risky: buckets['role']!.length, remaining: count ?? 0 };
 }
