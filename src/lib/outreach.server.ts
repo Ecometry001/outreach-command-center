@@ -4,6 +4,7 @@ import type { Database } from '@/integrations/supabase/types';
 import { supabaseAdmin as admin } from '@/integrations/supabase/client.server';
 import { sendMail, readGmail, mailError, warmupMaintain } from './mail.server';
 import { warmupMessage, warmupReply } from './warmup-content';
+import { pickVariant } from './growth.server';
 import { personalize, classifyReply } from './outreach-rules';
 
 type Db = SupabaseClient<Database>;
@@ -121,9 +122,10 @@ async function sendStep({ enrollment, contact, steps, inbox, campaign, password 
     return 'nothing left to send';
   }
   const fields = { ...(contact.custom_fields as Record<string, unknown>), email: contact.email, first_name: contact.first_name, last_name: contact.last_name, company: contact.company, website: contact.website };
-  const firstSubject = enrollment.thread_subject ?? personalize(steps[0]?.subject ?? step.subject, fields);
-  const subject = enrollment.step_position === 0 ? personalize(step.subject, fields) : withRe(firstSubject);
-  const body = personalize(step.body, fields);
+  const version = await pickVariant(campaign, step);
+  const firstSubject = enrollment.thread_subject ?? personalize(enrollment.step_position === 0 ? version.subject : steps[0]?.subject ?? step.subject, fields);
+  const subject = enrollment.step_position === 0 ? firstSubject : withRe(firstSubject);
+  const body = personalize(version.body, fields);
   const messageId = newMessageId(inbox.email);
   const references = [enrollment.references_header, enrollment.last_message_id].filter(Boolean).join(' ').trim();
   try {
@@ -136,7 +138,7 @@ async function sendStep({ enrollment, contact, steps, inbox, campaign, password 
   }
   const next = steps.find(s => s.position === step.position + 1);
   await Promise.all([
-    admin.from('sent_emails').insert({ user_id: enrollment.user_id, inbox_id: inbox.id, campaign_id: campaign.id, contact_id: contact.id, enrollment_id: enrollment.id, step_position: step.position, recipient: contact.email, subject, body, message_id: messageId, in_reply_to: enrollment.last_message_id, references_header: references }),
+    untyped.from('sent_emails').insert({ user_id: enrollment.user_id, inbox_id: inbox.id, campaign_id: campaign.id, contact_id: contact.id, enrollment_id: enrollment.id, step_position: step.position, variant: version.index, recipient: contact.email, subject, body, message_id: messageId, in_reply_to: enrollment.last_message_id, references_header: references }),
     admin.from('enrollments').update(next
       ? { status: 'pending', step_position: next.position, due_at: new Date(Date.now() + next.wait_days * 86400000).toISOString(), last_message_id: messageId, references_header: references ? `${references} ${messageId}` : messageId, thread_subject: firstSubject, error_message: null }
       : { status: 'completed', last_message_id: messageId, thread_subject: firstSubject, error_message: null }).eq('id', enrollment.id),
@@ -162,7 +164,7 @@ export async function checkReplies(budgetMs = 25000) {
     if (Date.now() - started > budgetMs) break;
     try {
       const password = await passwordFor(inbox.id);
-      const result = await readGmail(inbox.email, password, Number(inbox.imap_uid), inbox.imap_validity);
+      const result = await readGmail(inbox.email, password, Number(inbox.imap_uid), inbox.imap_validity, inbox as never);
       let saved = 0;
       for (const { parsed } of result.messages) saved += await handleIncoming(inbox, parsed as never, own);
       await admin.from('inboxes').update({ imap_uid: result.uid, imap_validity: result.validity, last_checked_at: new Date().toISOString() }).eq('id', inbox.id);
@@ -253,7 +255,7 @@ export async function runWarmup(budgetMs = 40000) {
     const inbox = byId.get(inboxId);
     if (!inbox) continue;
     try {
-      const found = await warmupMaintain(inbox.email, await passwordFor(inbox.id), rows.map(r => r.message_id));
+      const found = await warmupMaintain(inbox.email, await passwordFor(inbox.id), rows.map(r => r.message_id), inbox as never);
       for (const row of rows) {
         const where = found[row.message_id];
         const old = Date.now() - new Date(row.sent_at).getTime() > 30 * 60_000;
