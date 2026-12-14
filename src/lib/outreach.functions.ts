@@ -12,7 +12,7 @@ export const getWorkspace=createServerFn({method:'GET'}).middleware([requireSupa
 export type Workspace=Awaited<ReturnType<typeof getWorkspace>>;
 export const saveInbox=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>inboxSchema.parse(d)).handler(async({data,context})=>{
   const owned=await context.supabase.rpc('is_workspace_owner');if(owned.data!==true)throw new Error('Only the workspace owner can add inboxes.');
-  const {supabaseAdmin:db}=await import('@/integrations/supabase/client.server');
+  const db=(await import('@/integrations/supabase/client.server')).supabaseAdmin as unknown as import('@supabase/supabase-js').SupabaseClient;
   const {app_password,id,...fields}=data;
   if(!id&&!app_password)throw new Error('Enter your Google App Password.');
   if(id){const old=await context.supabase.from('inboxes').select('id').eq('id',id).single();if(old.error)throw new Error('Inbox not found.');}
@@ -25,7 +25,7 @@ export const testInbox=createServerFn({method:'POST'}).middleware([requireSupaba
   const inbox=await context.supabase.from('inboxes').select('*').eq('id',data.id).single();if(inbox.error)throw new Error('Inbox not found.');
   const {supabaseAdmin:db}=await import('@/integrations/supabase/client.server');const secret=await db.from('inbox_secrets').select('app_password').eq('inbox_id',data.id).eq('user_id',context.userId).single();if(secret.error)throw new Error('Save a Google App Password first.');
   const {testGmail,mailError}=await import('./mail.server');
-  let message:string|null=null;try{await testGmail(inbox.data.email,secret.data.app_password);}catch(error){message=mailError(error);}
+  let message:string|null=null;try{await testGmail(inbox.data.email,secret.data.app_password,inbox.data as never);}catch(error){message=mailError(error);}
   const updated=await context.supabase.from('inboxes').update({status:message?'error':'connected',error_message:message}).eq('id',data.id);if(updated.error)throw new Error(updated.error.message);
   return {connected:!message,message:message??'SMTP and IMAP connected successfully.'};
 });
@@ -37,7 +37,7 @@ export const saveCampaign=createServerFn({method:'POST'}).middleware([requireSup
 export const campaignState=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({id:z.string().uuid(),state:z.enum(['active','paused'])}).parse(d)).handler(async({data,context})=>{const {changeCampaignState}=await import('./outreach.server');return changeCampaignState(context.supabase,context.userId,data.id,data.state);});
 export const updateRecord=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.discriminatedUnion('kind',[z.object({kind:z.literal('inbox'),id:z.string().uuid(),active:z.boolean()}),z.object({kind:z.literal('reply'),id:z.string().uuid(),label:z.enum(['interested','not interested','follow up later']).nullable(),unread:z.boolean()}),z.object({kind:z.literal('contact'),id:z.string().uuid(),status:z.enum(['active','replied','bounced','unsubscribed','invalid'])})]).parse(d)).handler(async({data,context})=>{
   const db=context.supabase;
-  const result=data.kind==='inbox'?await db.from('inboxes').update({active:data.active}).eq('id',data.id):data.kind==='reply'?await db.from('replies').update({label:data.label,unread:data.unread}).eq('id',data.id):await db.from('contacts').update({status:data.status}).eq('id',data.id);
+  const result=data.kind==='inbox'?await (db as unknown as import('@supabase/supabase-js').SupabaseClient).from('inboxes').update({active:data.active,...(data.active?{paused_reason:null}:{})}).eq('id',data.id):data.kind==='reply'?await db.from('replies').update({label:data.label,unread:data.unread}).eq('id',data.id):await db.from('contacts').update({status:data.status}).eq('id',data.id);
   if(result.error)throw new Error(result.error.message);return {ok:true};
 });
 export const deleteRecord=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({table:z.enum(['inboxes','contact_lists','campaigns','contacts']),id:z.string().uuid()}).parse(d)).handler(async({data,context})=>{const result=await context.supabase.from(data.table).delete().eq('id',data.id);if(result.error)throw new Error(result.error.message);return {ok:true};});
