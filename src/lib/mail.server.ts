@@ -104,3 +104,70 @@ export async function warmupMaintain(email: string, password: string, messageIds
     return found;
   } finally { imap.close(); }
 }
+
+/* ---------------- Full mailbox history (Mailbox page) ---------------- */
+
+export type FetchedMail = { uid: number; seen: boolean; thread: string | undefined; internalDate: string | undefined; source: Buffer };
+
+/** Splits a multi-message UID FETCH response into one entry per message (works on raw bytes, so attachments/encodings are untouched). */
+export function parseFetchResponse(raw: Buffer): FetchedMail[] {
+  const text = raw.toString('latin1'); // 1 char per byte, so string indexes == byte offsets
+  const out: FetchedMail[] = [];
+  const head = /\* \d+ FETCH \(/g;
+  let m: RegExpExecArray | null;
+  while ((m = head.exec(text))) {
+    const start = m.index + m[0].length;
+    const literal = /\{(\d+)\}\r\n/g; literal.lastIndex = start;
+    const lit = literal.exec(text);
+    const nextHead = text.indexOf('* ', start);
+    if (!lit || (nextHead !== -1 && nextHead < lit.index && /^\* \d+ FETCH/.test(text.slice(nextHead, nextHead + 30)))) continue; // a FETCH without a body
+    const bodyStart = lit.index + lit[0].length, length = Number(lit[1]);
+    const lineEnd = text.indexOf('\r\n', bodyStart + length);
+    const meta = text.slice(start, lit.index) + ' ' + text.slice(bodyStart + length, lineEnd === -1 ? undefined : lineEnd);
+    const uid = Number(/UID (\d+)/.exec(meta)?.[1]);
+    if (uid) out.push({ uid, seen: /FLAGS \([^)]*\\Seen/i.test(meta), thread: /X-GM-THRID (\d+)/.exec(meta)?.[1], internalDate: /INTERNALDATE "([^"]+)"/.exec(meta)?.[1], source: raw.subarray(bodyStart, bodyStart + length) });
+    head.lastIndex = lineEnd === -1 ? bodyStart + length : lineEnd;
+  }
+  return out;
+}
+
+/** One logged-in IMAP session for reading a mailbox's history: folders, UIDs and messages. */
+export async function openMailbox(email: string, password: string, srv: MailServer = {}) {
+  const imap = new Imap(srv);
+  await imap.login(email, password);
+  const caps = (await imap.command('CAPABILITY')).toString();
+  const gmail = /X-GM-EXT-1/i.test(caps);
+  // Big responses: only look at the tail for the tagged completion line (fast on large fetches).
+  const big = async (command: string) => {
+    const tag = `B${++imap.tag}`;
+    imap.wire.write(`${tag} ${command}`);
+    const done = new RegExp(`(?:^|\\r\\n)${tag} (OK|NO|BAD)[^\\r\\n]*\\r\\n$`);
+    const response = await imap.wire.read(b => done.test(b.subarray(Math.max(0, b.length - 400)).toString('latin1')));
+    if (!new RegExp(`${tag} OK[^\\r\\n]*\\r\\n$`).test(response.subarray(Math.max(0, response.length - 400)).toString('latin1'))) throw new Error('The mail server refused to read this folder.');
+    return response;
+  };
+  return {
+    gmail,
+    async sentFolder() {
+      const list = (await imap.command('LIST "" "*"')).toString();
+      const rows = [...list.matchAll(/\* LIST \(([^)]*)\) (?:"[^"]*"|NIL) ("?)(.+?)\2\r?$/gm)];
+      return rows.find(r => /\\Sent/i.test(r[1] ?? ''))?.[3] ?? rows.find(r => /^(sent|sent items|sent mail|sent messages|inbox\.sent)$/i.test(r[3] ?? ''))?.[3] ?? null;
+    },
+    async select(folder: string) {
+      const r = (await imap.command(`EXAMINE ${quoteImap(folder)}`)).toString(); // read-only: never changes flags
+      return { validity: /UIDVALIDITY (\d+)/.exec(r)?.[1] ?? '', exists: Number(/\* (\d+) EXISTS/.exec(r)?.[1] ?? 0) };
+    },
+    async uids(range?: string) {
+      const r = await big(`UID SEARCH ${range ? `UID ${range}` : 'ALL'}`);
+      return (/\* SEARCH([^\r\n]*)/.exec(r.toString('latin1'))?.[1] ?? '').trim().split(/\s+/).filter(Boolean).map(Number).filter(n => n > 0);
+    },
+    async fetch(uids: number[], maxBytes = 40000) {
+      if (!uids.length) return [];
+      const items = `UID FLAGS INTERNALDATE${gmail ? ' X-GM-THRID' : ''} BODY.PEEK[]<0.${maxBytes}>`;
+      return parseFetchResponse(await big(`UID FETCH ${uids.join(',')} (${items})`));
+    },
+    async parse(source: Buffer) { return PostalMime.parse(new Uint8Array(source)); },
+    close() { imap.close(); },
+  };
+}
+export type MailboxSession = Awaited<ReturnType<typeof openMailbox>>;
