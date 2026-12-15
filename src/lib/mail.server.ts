@@ -12,9 +12,9 @@ class Wire {
     this.socket.on('end', () => this.fail(new Error('Gmail closed the connection. Please test the inbox again.')));
   }
   fail(error: Error) { this.failure=error;this.wake?.(); }
-  async read(done: (buffer: Buffer) => boolean) {
+  async read(done: (buffer: Buffer) => boolean, timeoutMs = 12000) {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    try { return await new Promise<Buffer>((resolve,reject) => { const check=()=>{if(this.failure)reject(this.failure);else if(done(this.buffer)){const result=this.buffer;this.buffer=Buffer.alloc(0);resolve(result);}}; this.wake=check;timer=setTimeout(()=>{this.fail(new Error('Gmail did not respond in time. Try testing again.'));},12000); check(); }); } finally { if(timer)clearTimeout(timer);this.wake=null; }
+    try { return await new Promise<Buffer>((resolve,reject) => { const check=()=>{if(this.failure)reject(this.failure);else if(done(this.buffer)){const result=this.buffer;this.buffer=Buffer.alloc(0);resolve(result);}}; this.wake=check;timer=setTimeout(()=>{this.fail(new Error('Gmail did not respond in time. Try testing again.'));},timeoutMs); check(); }); } finally { if(timer)clearTimeout(timer);this.wake=null; }
   }
   write(line: string) { this.socket.write(line+'\r\n'); }
   close() { this.socket.destroy(); }
@@ -47,7 +47,7 @@ export function mailError(error: unknown) {
   if (/account (is |has been )?(disabled|suspended|locked)|suspended|disabled for this account/i.test(m)) return `The provider says this account is disabled or locked. Sign in to it in a browser to fix it, then test again.${quote}`;
   if (/535|534|authenticat|invalid credentials|login failed|not accepted|AUTHENTICATIONFAILED/i.test(m)) return `Wrong password. For Gmail/Google Workspace, use a 16-letter App Password (2-Step Verification on, then myaccount.google.com/apppasswords) — your normal Gmail password won't work. Other providers may also need an app password.${quote}`;
   if (/^(SMTP: )?5\d\d/.test(m)) return 'The mail server refused this email: ' + m.replace(/^SMTP: /, '').slice(0, 200);
-  return `Could not connect to the mail server. Check the server settings, that IMAP is enabled, and try again.${quote}`;
+  return `Could not connect to the mail server. Check the server settings, that IMAP is enabled, and try again.${quote || (m ? ` (${m.slice(0, 140)})` : '')}`;
 }
 async function smtpReply(wire: Wire, expected: number) { const raw=await wire.read(b=>/^\d{3} [^\r\n]*\r\n$/m.test(b.toString())); const lines=raw.toString().trim().split('\r\n'); const last=lines.at(-1)??''; if(Number(last.slice(0,3))!==expected)throw new Error(`${last.slice(0,3)} server says: ${lines.map(l=>l.slice(4)).join(' ').slice(0,400)}`); }
 export type MailServer = { smtp_host?: string; smtp_port?: number; imap_host?: string; imap_port?: number };
@@ -156,7 +156,7 @@ export async function openMailbox(email: string, password: string, srv: MailServ
     const tag = `B${++imap.tag}`;
     imap.wire.write(`${tag} ${command}`);
     const done = new RegExp(`(?:^|\\r\\n)${tag} (OK|NO|BAD)[^\\r\\n]*\\r\\n$`);
-    const response = await imap.wire.read(b => done.test(b.subarray(Math.max(0, b.length - 400)).toString('latin1')));
+    const response = await imap.wire.read(b => done.test(b.subarray(Math.max(0, b.length - 400)).toString('latin1')), 30000); // big folders and slow servers get more time
     if (!new RegExp(`${tag} OK[^\\r\\n]*\\r\\n$`).test(response.subarray(Math.max(0, response.length - 400)).toString('latin1'))) throw new Error('The mail server refused to read this folder.');
     return response;
   };

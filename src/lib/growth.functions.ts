@@ -38,11 +38,8 @@ export const testAlert = createServerFn({ method: 'POST' }).middleware([requireS
 /* ---------- AI ---------- */
 export const writeFirstLines = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(d => z.object({ list_id: z.string().uuid() }).parse(d)).handler(async ({ data, context }) => {
   const db = untyped(context.supabase); await owner(db);
-  // Each account has a daily AI allowance so the shared AI budget lasts for everyone.
-  const granted = Number((await db.rpc('take_ai_quota', { p_units: 6 })).data ?? 0);
-  if (granted <= 0) throw new Error('Daily AI limit reached for your account (500 AI first lines per day). It resets tomorrow.');
   const { generateFirstLines } = await import('./growth.server');
-  return generateFirstLines(db, context.userId, data.list_id, granted);
+  return generateFirstLines(db, context.userId, data.list_id);
 });
 
 export const aiDraftReply = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(d => z.object({ id: z.string().uuid() }).parse(d)).handler(async ({ data, context }) => {
