@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 
-// Called by database cron jobs (pg_cron + pg_net): ?task=send every 15 seconds, ?task=replies every 2 minutes, ?task=warmup every 5 minutes.
+// Called by database cron jobs (pg_cron + pg_net): ?task=send every 15 seconds, ?task=replies every 2 minutes, ?task=warmup every 5 minutes, ?task=history every minute.
 // Sends due campaign emails and checks every inbox for new replies.
 export const Route = createFileRoute('/api/engine')({
   server: {
@@ -13,6 +13,10 @@ export const Route = createFileRoute('/api/engine')({
         if (ok !== true) return new Response('Unauthorized', { status: 401 });
         const { runScheduler, checkReplies, runWarmup } = await import('@/lib/outreach.server');
         const task = new URL(request.url).searchParams.get('task') ?? 'all';
+        if (task === 'history') {
+          const { syncHistory } = await import('@/lib/mailbox.server');
+          return Response.json({ history: await syncHistory(40000).catch((e: unknown) => [`mailbox sync error: ${e instanceof Error ? e.message : e}`]) });
+        }
         if (task === 'warmup') return Response.json({ warmup: await runWarmup(40000).catch((e: unknown) => [`warm-up error: ${e instanceof Error ? e.message : e}`]) });
         const sent = task === 'replies' ? [] : await runScheduler(task === 'send' ? 40000 : 20000).catch((e: unknown) => [`scheduler error: ${e instanceof Error ? e.message : e}`]);
         const replies = task === 'send' ? [] : await checkReplies(20000).catch((e: unknown) => [`reply check error: ${e instanceof Error ? e.message : e}`]);
