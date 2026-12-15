@@ -29,6 +29,9 @@ function failedRecipient(text: string, own: string) {
   if (direct) return direct.toLowerCase();
   return (text.match(EMAIL) ?? []).map(e => e.toLowerCase()).find(e => e !== own && !BOUNCE_FROM.test(e) && !/^(no-?reply)@/.test(e) && !/@(google|googlemail)\.com$/.test(e)) ?? null;
 }
+// Postgres rejects NUL bytes and broken (lone surrogate) characters, which some emails contain; strip them.
+const clean = (s: string) => s.replace(/\u0000/g, '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+const cleanRow = <T extends Record<string, unknown>>(row: T): T => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === 'string' ? clean(v) : v])) as T;
 const flatten = (list: Address[] | undefined): Address[] => (list ?? []).flatMap(a => (a.group ? flatten(a.group) : [a])).filter(a => a.address);
 
 async function passwordFor(inboxId: string) {
@@ -70,7 +73,7 @@ async function store(session: MailboxSession, inbox: Inbox, folder: Folder, uids
   const fetched = await session.fetch(uids);
   const rows = [];
   for (const mail of fetched) {
-    try { rows.push(toRow(inbox, folder, mail, await session.parse(mail.source))); } catch { /* unreadable message: skip */ }
+    try { rows.push(cleanRow(toRow(inbox, folder, mail, await session.parse(mail.source)))); } catch { /* unreadable message: skip */ }
   }
   if (!rows.length) return 0;
   // A reply sent from the app is saved straight away without a UID; when its copy shows up in Sent, attach the UID instead of duplicating it.
@@ -85,8 +88,16 @@ async function store(session: MailboxSession, inbox: Inbox, folder: Folder, uids
     }
   }
   if (!rows.length) return 0;
-  const { data, error } = await admin.from('mailbox_messages').upsert(rows, { onConflict: 'inbox_id,folder,uid', ignoreDuplicates: true }).select('id');
-  if (error) throw new Error(error.message);
+  let { data, error } = await admin.from('mailbox_messages').upsert(rows, { onConflict: 'inbox_id,folder,uid', ignoreDuplicates: true }).select('id');
+  if (error) {
+    // One odd email must never block the rest: save them one by one and skip only the ones the database refuses.
+    data = [];
+    for (const row of rows) {
+      const single = await admin.from('mailbox_messages').upsert([row], { onConflict: 'inbox_id,folder,uid', ignoreDuplicates: true }).select('id');
+      if (!single.error) data.push(...(single.data ?? []));
+    }
+    error = null;
+  }
   // A hard bounce means the address is dead: stop every campaign from emailing it again.
   const dead = [...new Set(rows.filter(r => r.kind === 'bounce' && r.bounced_email).map(r => r.bounced_email as string))];
   if (dead.length) await admin.from('contacts').update({ status: 'bounced' }).eq('user_id', inbox.user_id).in('email', dead).eq('status', 'active');
