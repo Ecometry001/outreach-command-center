@@ -15,7 +15,7 @@ const AUTOMATED = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notificat
 const AUTOMATED_DOMAIN = /@(.*\.)?(google|googlemail|facebookmail|shopify|stripe|paypal|linkedin|tiktok|amazonses|mailchimp|klaviyo|sendgrid|canva|notion|lovable|github)\.(com|net|io|dev)$/i;
 
 type Settings = { offer: string; followup_enabled: boolean; followup_mode: 'review' | 'auto'; followup_wait_days: number; followup_max: number };
-type Msg = { folder: 'inbox' | 'sent'; from_email: string; from_name: string; counterpart: string; counterpart_name: string; subject: string; body: string; sent_at: string };
+type Msg = { folder: 'inbox' | 'sent'; kind: string; from_email: string; from_name: string; counterpart: string; counterpart_name: string; subject: string; body: string; sent_at: string };
 type Lead = { inbox_id: string; thread_key: string; user_id: string; counterpart: string; counterpart_name: string; subject: string; ai_status: string; ai_summary: string; last_outbound_at: string | null; followups_sent: number; last_followup_at: string | null };
 
 const stripQuoted = (text: string) => {
@@ -30,12 +30,12 @@ async function settings(userId: string): Promise<Settings> {
 }
 
 async function threadMessages(inboxId: string, threadKey: string) {
-  const { data } = await admin.from('mailbox_messages').select('folder,from_email,from_name,counterpart,counterpart_name,subject,body,sent_at').eq('inbox_id', inboxId).eq('thread_key', threadKey).order('sent_at').limit(200);
+  const { data } = await admin.from('mailbox_messages').select('folder,kind,from_email,from_name,counterpart,counterpart_name,subject,body,sent_at').eq('inbox_id', inboxId).eq('thread_key', threadKey).order('sent_at').limit(200);
   return (data ?? []) as Msg[];
 }
 
 function transcript(messages: Msg[]) {
-  return messages.slice(-8).map(m => `${m.folder === 'sent' ? 'ME' : 'THEM'} (${day(m.sent_at)}): ${stripQuoted(m.body).slice(0, 1500) || '(no text)'}`).join('\n\n---\n\n');
+  return messages.filter(m => m.folder === 'sent' || m.kind === 'mail').slice(-8).map(m => `${m.folder === 'sent' ? 'ME' : 'THEM'} (${day(m.sent_at)}): ${stripQuoted(m.body).slice(0, 1500) || '(no text)'}`).join('\n\n---\n\n');
 }
 
 /** Step 1: let the AI read new or changed conversations. */
@@ -49,10 +49,10 @@ async function analyze(budgetEnd: number, log: string[], userId?: string) {
     if (Date.now() > budgetEnd) break;
     if (userId && c.user_id !== userId) continue;
     const messages = await threadMessages(c.inbox_id, c.thread_key);
-    const inbound = messages.filter(m => m.folder === 'inbox');
+    const inbound = messages.filter(m => m.folder === 'inbox' && m.kind === 'mail'); // bounces and auto-replies are not the buyer talking
     const lastIn = inbound.at(-1);
     const lastOut = messages.filter(m => m.folder === 'sent').at(-1);
-    const last = messages.at(-1);
+    const last = messages.filter(m => m.folder === 'sent' || m.kind === 'mail').at(-1);
     if (!lastIn || !last) continue;
     const who = lastIn.from_email;
     const base = {

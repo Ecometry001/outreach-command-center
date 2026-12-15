@@ -7,7 +7,7 @@ import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { settingsOptions } from '@/features/outreach/growth-data';
 import { useWorkspace, useAction, Heading, Empty, when } from '@/features/outreach/ui';
 import { Followups } from '@/features/outreach/followups';
-import { getMailbox, getConversation, replyConversation, syncMailboxNow, setHistoryLimit, type MailThread, type MailSync } from '@/lib/mailbox.functions';
+import { getMailbox, getConversation, replyConversation, syncMailboxNow, setHistoryLimit, type MailThread, type MailSync, type MailKind } from '@/lib/mailbox.functions';
 
 export const Route = createFileRoute('/_authenticated/mailbox')({
   head: () => pageHead('Mailbox'),
@@ -16,7 +16,11 @@ export const Route = createFileRoute('/_authenticated/mailbox')({
 });
 
 const LIMITS = [500, 1000, 2000, 5000];
-const css = `.mailbox-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}.mailbox-filters .search-input{max-width:260px}.mailbox-filters select.search-input{max-width:230px}.sync-strip{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}.sync-strip span{font-size:10px;background:var(--muted);border-radius:6px;padding:7px 9px;color:var(--muted-foreground)}.sync-strip b{color:var(--foreground);font-weight:550}.mail-row-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.mail-row-top small{flex-shrink:0;font-size:10px;color:var(--muted-foreground)}.mail-count{font-size:9px;background:var(--muted);border-radius:4px;padding:1px 5px;margin-left:5px;color:var(--muted-foreground)}.mail-back{display:none}.mail-tabs{display:flex;gap:6px;margin-bottom:14px}.mail-tabs button{font-size:12px;padding:8px 14px;border-radius:7px;border:1px solid var(--border);background:var(--card);color:var(--muted-foreground)}.mail-tabs button.on{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}@media(max-width:600px){.mailbox.has-selection .reply-list{display:none}.mailbox:not(.has-selection) .reply-thread{display:none}.mailbox .reply-list{max-height:none}.mail-back{display:inline-flex;margin-bottom:12px}}`;
+const KINDS: { kind: MailKind; label: string; count?: 'replies' | 'bounces' | 'delays' | 'auto' }[] = [
+  { kind: 'all', label: 'All' }, { kind: 'replies', label: '💬 Real replies', count: 'replies' }, { kind: 'waiting', label: '⏳ No reply yet' },
+  { kind: 'bounces', label: '⛔ Bounced', count: 'bounces' }, { kind: 'delays', label: '🕓 Delayed', count: 'delays' }, { kind: 'auto', label: '🤖 Auto-replies', count: 'auto' },
+];
+const css = `.mailbox-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}.mailbox-filters .search-input{max-width:260px}.mailbox-filters select.search-input{max-width:230px}.sync-strip{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}.sync-strip span{font-size:10px;background:var(--muted);border-radius:6px;padding:7px 9px;color:var(--muted-foreground)}.sync-strip b{color:var(--foreground);font-weight:550}.mail-row-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.mail-row-top small{flex-shrink:0;font-size:10px;color:var(--muted-foreground)}.mail-count{font-size:9px;background:var(--muted);border-radius:4px;padding:1px 5px;margin-left:5px;color:var(--muted-foreground)}.mail-back{display:none}.kind-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.kind-chips button{font-size:11px;padding:6px 10px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--muted-foreground)}.kind-chips button.on{border-color:var(--primary);color:var(--primary);background:var(--primary-soft)}.mail-badge{display:inline-block;font-size:9px;border-radius:4px;padding:1px 6px;margin-left:6px;vertical-align:middle}.mail-badge.bounce{background:color-mix(in oklch,var(--destructive) 14%,transparent);color:var(--destructive)}.mail-badge.delay{background:var(--warning-soft);color:var(--warning)}.mail-badge.auto{background:var(--muted);color:var(--muted-foreground)}.mail-badge.reply{background:var(--success-soft);color:var(--success)}.bounce-note{font-size:11px;padding:10px 12px;border-radius:7px;margin-bottom:8px;background:color-mix(in oklch,var(--destructive) 10%,transparent);color:var(--destructive)}.bounce-note.delay{background:var(--warning-soft);color:var(--warning)}.mail-tabs{display:flex;gap:6px;margin-bottom:14px}.mail-tabs button{font-size:12px;padding:8px 14px;border-radius:7px;border:1px solid var(--border);background:var(--card);color:var(--muted-foreground)}.mail-tabs button.on{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}@media(max-width:600px){.mailbox.has-selection .reply-list{display:none}.mailbox:not(.has-selection) .reply-thread{display:none}.mailbox .reply-list{max-height:none}.mail-back{display:inline-flex;margin-bottom:12px}}`;
 
 function Page() {
   const data = useWorkspace();
@@ -28,10 +32,11 @@ function Page() {
   const [unread, setUnread] = useState(false);
   const [selected, setSelected] = useState<MailThread | null>(null);
   const [view, setView] = useState<'mail' | 'followups'>('mail');
+  const [kind, setKind] = useState<MailKind>('all');
 
   const list = useInfiniteQuery({
-    queryKey: ['mailbox', inbox, search, unread],
-    queryFn: ({ pageParam }) => getMailbox({ data: { inbox_id: inbox, search, unread, offset: pageParam } }),
+    queryKey: ['mailbox', inbox, search, unread, kind],
+    queryFn: ({ pageParam }) => getMailbox({ data: { inbox_id: inbox, search, unread, offset: pageParam, kind } }),
     initialPageParam: 0,
     getNextPageParam: (last, all) => (last.threads.length === 50 ? all.length * 50 : undefined),
     refetchInterval: 60000,
@@ -40,6 +45,7 @@ function Page() {
   const threads = pages.flatMap(p => p.threads);
   const sync = pages[0]?.sync ?? [];
   const historyLimit = pages[0]?.historyLimit ?? 1000;
+  const counts = pages[0]?.counts ?? {};
   const inboxEmail = (id: string) => data.inboxes.find(i => i.id === id)?.email ?? '';
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['mailbox'] });
 
@@ -56,7 +62,7 @@ function Page() {
         <button className={view === 'followups' ? 'on' : ''} onClick={() => setView('followups')}>🔥 Follow-ups</button>
       </div>
 
-      {view === 'followups' ? <Followups inboxEmail={inboxEmail} onOpen={t => { setInbox(null); setSearch(''); setTyped(''); setUnread(false); setSelected(t); setView('mail'); }} /> : <>
+      {view === 'followups' ? <Followups inboxEmail={inboxEmail} onOpen={t => { setInbox(null); setSearch(''); setTyped(''); setUnread(false); setKind('all'); setSelected(t); setView('mail'); }} /> : <>
       <div className="mailbox-filters">
         <select className="search-input" value={inbox ?? ''} onChange={e => { setInbox(e.target.value || null); setSelected(null); }}>
           <option value="">All inboxes</option>
@@ -74,18 +80,22 @@ function Page() {
         </label>
       </div>
 
+      <div className="kind-chips">
+        {KINDS.map(k => <button key={k.kind} className={kind === k.kind ? 'on' : ''} onClick={() => { setKind(k.kind); setSelected(null); }}>{k.label}{k.count && counts[k.count] != null ? ` (${counts[k.count]})` : ''}</button>)}
+      </div>
+
       <section className="panel">
         {list.isLoading ? <p className="pagination-note">Loading mail…</p>
           : list.error ? <p className="error-note" style={{ padding: 20 }}>{(list.error as Error).message}</p>
           : threads.length === 0 ? (
-            <Empty icon={<InboxIcon size={24} />} title={search || unread ? 'No matching conversations' : 'Your mail is on its way'}
-              text={data.inboxes.length ? (search || unread ? 'Try a different search or filter.' : 'The app is copying each inbox’s emails now, newest first. This page fills up over the next few minutes — or tap Sync now.') : 'Connect an inbox first on the Inboxes page.'} />
+            <Empty icon={<InboxIcon size={24} />} title={search || unread || kind !== 'all' ? 'No matching conversations' : 'Your mail is on its way'}
+              text={data.inboxes.length ? (search || unread || kind !== 'all' ? 'Try a different search or filter.' : 'The app is copying each inbox’s emails now, newest first. This page fills up over the next few minutes — or tap Sync now.') : 'Connect an inbox first on the Inboxes page.'} />
           ) : (
             <div className={`reply-layout mailbox ${selected ? 'has-selection' : ''}`}>
               <div className="reply-list">
                 {threads.map(t => (
                   <button key={t.inbox_id + t.thread_key} className={selected?.thread_key === t.thread_key && selected.inbox_id === t.inbox_id ? 'selected' : ''} onClick={() => setSelected(t)}>
-                    <div className="mail-row-top"><strong>{t.unread > 0 && '● '}{t.counterpart_name || t.counterpart || '(unknown)'}{t.messages > 1 && <span className="mail-count">{t.messages}</span>}</strong><small>{when(t.last_at)}</small></div>
+                    <div className="mail-row-top"><strong>{t.unread > 0 && '● '}{t.counterpart_name || t.counterpart || '(unknown)'}{t.messages > 1 && <span className="mail-count">{t.messages}</span>}{t.has_reply ? <span className="mail-badge reply">replied</span> : t.has_bounce ? <span className="mail-badge bounce">bounced</span> : null}{!t.has_reply && !t.has_bounce && t.bounced_email ? <span className="mail-badge delay">delayed</span> : null}{t.has_auto && !t.has_reply ? <span className="mail-badge auto">auto-reply</span> : null}</strong><small>{when(t.last_at)}</small></div>
                     <p style={{ fontWeight: t.unread > 0 ? 600 : 400 }}>{t.subject || '(no subject)'}</p>
                     <p className="variable-help" style={{ margin: '4px 0 0' }}>{t.snippet}</p>
                     {!inbox && data.inboxes.length > 1 && <small className="variable-help">{inboxEmail(t.inbox_id)}</small>}
@@ -128,7 +138,8 @@ function Conversation({ thread, inboxEmail, onBack, onChange }: { thread: MailTh
   const load = () => getConversation({ data: { inbox_id: thread.inbox_id, thread_key: thread.thread_key } }).then(m => { setMessages(m); if (thread.unread) onChange(); }).catch(e => setFailed(e instanceof Error ? e.message : 'Could not open this conversation.'));
   useEffect(() => { load(); }, []);
   const last = messages?.at(-1);
-  const to = [...(messages ?? [])].reverse().find(m => m.folder === 'inbox')?.from_email || thread.counterpart;
+  const rev = [...(messages ?? [])].reverse();
+  const to = rev.find(m => m.folder === 'inbox' && m.kind === 'mail')?.from_email || rev.find(m => m.folder === 'sent')?.to_emails.split(',')[0]?.trim() || thread.counterpart;
 
   return (
     <div className="reply-thread">
@@ -138,7 +149,10 @@ function Conversation({ thread, inboxEmail, onBack, onChange }: { thread: MailTh
       {failed && <p className="error-note">{failed}</p>}
       {!messages && !failed && <p className="variable-help">Loading conversation…</p>}
       {messages?.map(m => (
-        <div className="thread-message" key={m.id} style={m.folder === 'sent' ? { background: 'var(--muted)' } : undefined}>
+        <div className="thread-message" key={m.id} style={m.folder === 'sent' ? { background: 'var(--muted)' } : m.kind === 'bounce' || m.kind === 'delay' || m.kind === 'auto' ? { opacity: 0.85 } : undefined}>
+          {m.kind === 'bounce' && <div className="bounce-note">⛔ Bounce — your email to <b>{m.bounced_email ?? 'this address'}</b> was not delivered. The address is marked bounced so campaigns skip it.</div>}
+          {m.kind === 'delay' && <div className="bounce-note delay">🕓 Delayed — Gmail is still trying to deliver to <b>{m.bounced_email ?? 'this address'}</b>. It may still arrive; no action needed yet.</div>}
+          {m.kind === 'auto' && <div className="bounce-note delay">🤖 Automatic reply (out of office or similar), not a real answer.</div>}
           <strong>{m.folder === 'sent' ? 'You' : (m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email)}{m.folder === 'sent' && m.to_emails ? ` → ${m.to_emails}` : ''} · {when(m.sent_at)}</strong>
           {m.body || '(no text — this email may only contain images or attachments)'}
         </div>
