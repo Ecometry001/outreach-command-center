@@ -2,7 +2,7 @@
 // groups it into conversations, keeps it up to date, and sends replies from the Mailbox page.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabaseAdmin } from '@/integrations/supabase/client.server';
-import { openMailbox, sendMail, mailError, type MailboxSession, type FetchedMail } from './mail.server';
+import { openMailbox, sendMail, mailError, testGmail, type MailboxSession, type FetchedMail } from './mail.server';
 
 const admin = supabaseAdmin as unknown as SupabaseClient;
 type Folder = 'inbox' | 'sent';
@@ -17,6 +17,18 @@ const normSubject = (s: string) => s.replace(/^\s*((re|fwd?|aw|wg|sv|tr)\s*(\[\d
 const isAuthFailure = (error: unknown) => /535|534|authentication|invalid credentials|login failed|IMAP authentication/i.test(error instanceof Error ? error.message : '');
 
 type Address = { name?: string; address?: string; group?: Address[] };
+// Bounces (delivery failures), delays (still retrying) and auto-replies are kept apart from real replies.
+const BOUNCE_FROM = /^(mailer-daemon|postmaster|mail-daemon|bounces?)@/i;
+const BOUNCE_SUBJECT = /(delivery status notification|undeliver|mail delivery (failed|subsystem)|returned mail|delivery (has )?failed|failure notice|address not found|message not delivered|could not be delivered|non-?delivery)/i;
+const DELAY_SUBJECT = /(\(delay\)|delayed|delivery delay|still (trying|being retried))/i;
+const AUTO_SUBJECT = /^\s*(automatic reply|auto(matic)?[- ]?(reply|response)|out of (the )?office|autoreply|auto:)/i;
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+function failedRecipient(text: string, own: string) {
+  const direct = /final-recipient:\s*rfc822;\s*<?([^\s<>;]+@[^\s<>;]+)/i.exec(text)?.[1]
+    ?? /(?:wasn't delivered to|could not be delivered to|delivered to the following recipients?:?|delivery to the following recipients? failed[^:]*:?)\s*<?([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/i.exec(text)?.[1];
+  if (direct) return direct.toLowerCase();
+  return (text.match(EMAIL) ?? []).map(e => e.toLowerCase()).find(e => e !== own && !BOUNCE_FROM.test(e) && !/^(no-?reply)@/.test(e) && !/@(google|googlemail)\.com$/.test(e)) ?? null;
+}
 const flatten = (list: Address[] | undefined): Address[] => (list ?? []).flatMap(a => (a.group ? flatten(a.group) : [a])).filter(a => a.address);
 
 async function passwordFor(inboxId: string) {
@@ -36,11 +48,18 @@ function toRow(inbox: Inbox, folder: Folder, mail: FetchedMail, p: Awaited<Retur
   const counterpart = lower(other?.address);
   const threadKey = mail.thread ? `gm:${mail.thread}` : refs[0] ?? ids(p.inReplyTo)[0] ?? messageId ?? `s:${normSubject(subject)}:${counterpart}`;
   const date = new Date(p.date ?? mail.internalDate ?? Date.now());
+  const headers = Object.fromEntries(((p.headers ?? []) as { key: string; value: string }[]).map(h => [h.key.toLowerCase(), h.value]));
+  const fromAddr = lower(from?.address);
+  const kind = folder !== 'inbox' ? 'mail'
+    : BOUNCE_FROM.test(fromAddr) || BOUNCE_SUBJECT.test(subject) ? (DELAY_SUBJECT.test(subject) ? 'delay' : 'bounce')
+    : AUTO_SUBJECT.test(subject) || /auto-replied/i.test(headers['auto-submitted'] ?? '') || headers['x-autoreply'] || headers['x-autorespond'] ? 'auto' : 'mail';
+  const bounced = kind === 'bounce' || kind === 'delay' ? failedRecipient(text, lower(inbox.email)) : null;
   return {
+    kind, bounced_email: bounced,
     user_id: inbox.user_id, inbox_id: inbox.id, folder, uid: mail.uid, message_id: messageId,
     in_reply_to: ids(p.inReplyTo)[0] ?? null, references_header: (typeof p.references === 'string' ? p.references : '').slice(0, 5000),
     thread_key: threadKey.slice(0, 500), from_email: lower(from?.address), from_name: (from?.name ?? '').slice(0, 200),
-    to_emails: to.map(a => lower(a.address)).join(', ').slice(0, 2000), counterpart, counterpart_name: (other?.name ?? '').slice(0, 200),
+    to_emails: to.map(a => lower(a.address)).join(', ').slice(0, 2000), counterpart: bounced ?? counterpart, counterpart_name: bounced ? '' : (other?.name ?? '').slice(0, 200),
     subject, snippet: text.replace(/\s+/g, ' ').slice(0, 180), body: text.slice(0, 20000),
     sent_at: (isNaN(date.getTime()) ? new Date() : date).toISOString(), unread: folder === 'inbox' && !mail.seen,
   };
@@ -68,6 +87,9 @@ async function store(session: MailboxSession, inbox: Inbox, folder: Folder, uids
   if (!rows.length) return 0;
   const { data, error } = await admin.from('mailbox_messages').upsert(rows, { onConflict: 'inbox_id,folder,uid', ignoreDuplicates: true }).select('id');
   if (error) throw new Error(error.message);
+  // A hard bounce means the address is dead: stop every campaign from emailing it again.
+  const dead = [...new Set(rows.filter(r => r.kind === 'bounce' && r.bounced_email).map(r => r.bounced_email as string))];
+  if (dead.length) await admin.from('contacts').update({ status: 'bounced' }).eq('user_id', inbox.user_id).in('email', dead).eq('status', 'active');
   return data?.length ?? 0;
 }
 
@@ -157,6 +179,21 @@ export async function syncHistory(budgetMs = 40000, userId?: string) {
   return log;
 }
 
+/** Tests inboxes that are in an error state again and saves the provider's exact reason. */
+export async function retestInboxes(onlyId?: string) {
+  let q = admin.from('inboxes').select('*').eq('status', 'error');
+  if (onlyId) q = admin.from('inboxes').select('*').eq('id', onlyId);
+  const { data } = await q;
+  const log: string[] = [];
+  for (const inbox of (data ?? []) as (Inbox & { status: string })[]) {
+    let message: string | null = null, raw = '';
+    try { await testGmail(inbox.email, await passwordFor(inbox.id), inbox); } catch (e) { raw = e instanceof Error ? e.message : String(e); message = mailError(e); }
+    await admin.from('inboxes').update({ status: message ? 'error' : 'connected', error_message: message }).eq('id', inbox.id);
+    log.push(`${inbox.email}: ${message ? `${message} [raw: ${raw.slice(0, 300)}]` : 'connected'}`);
+  }
+  return log;
+}
+
 export async function reopenHistory(userId: string, limit: number) {
   await admin.from('mailbox_sync').update({ done: false }).eq('user_id', userId).lt('stored', limit).is('error', null);
 }
@@ -164,9 +201,9 @@ export async function reopenHistory(userId: string, limit: number) {
 /* ---------------- Reading and replying (called with the signed-in user's client, so RLS applies) ---------------- */
 
 export async function loadConversation(db: SupabaseClient, inboxId: string, threadKey: string) {
-  const { data, error } = await db.from('mailbox_messages').select('id,folder,from_email,from_name,to_emails,subject,body,sent_at,unread,message_id').eq('inbox_id', inboxId).eq('thread_key', threadKey).order('sent_at').limit(200);
+  const { data, error } = await db.from('mailbox_messages').select('id,folder,kind,bounced_email,from_email,from_name,to_emails,subject,body,sent_at,unread,message_id').eq('inbox_id', inboxId).eq('thread_key', threadKey).order('sent_at').limit(200);
   if (error) throw new Error(error.message);
-  const messages = (data ?? []) as { id: string; folder: Folder; from_email: string; from_name: string; to_emails: string; subject: string; body: string; sent_at: string; unread: boolean; message_id: string | null }[];
+  const messages = (data ?? []) as { id: string; folder: Folder; kind: string; bounced_email: string | null; from_email: string; from_name: string; to_emails: string; subject: string; body: string; sent_at: string; unread: boolean; message_id: string | null }[];
   if (messages.some(m => m.unread)) await db.from('mailbox_messages').update({ unread: false }).eq('inbox_id', inboxId).eq('thread_key', threadKey).eq('unread', true);
   return messages;
 }
@@ -174,18 +211,19 @@ export async function loadConversation(db: SupabaseClient, inboxId: string, thre
 export async function replyInConversation(db: SupabaseClient, userId: string, inboxId: string, threadKey: string, body: string) {
   const { data, error } = await db.from('mailbox_messages').select('*').eq('inbox_id', inboxId).eq('thread_key', threadKey).order('sent_at', { ascending: false }).limit(50);
   if (error) throw new Error(error.message);
-  type Row = { folder: string; from_email: string; from_name: string; counterpart: string; counterpart_name: string; subject: string; references_header: string | null; message_id: string | null };
+  type Row = { folder: string; kind?: string; from_email: string; from_name: string; counterpart: string; counterpart_name: string; subject: string; references_header: string | null; message_id: string | null };
   const thread = (data ?? []) as Row[];
   const last = thread[0];
   if (!last) throw new Error('Conversation not found.');
-  const lastIncoming = thread.find(m => m.folder === 'inbox');
-  const to = lastIncoming?.from_email || last.counterpart;
+  const lastIncoming = thread.find(m => m.folder === 'inbox' && (m.kind ?? 'mail') === 'mail'); // never reply to a bounce robot
+  const lastSent = thread.find(m => m.folder === 'sent');
+  const to = lastIncoming?.from_email || lastSent?.counterpart || (thread.some(m => m.kind === 'bounce' || m.kind === 'delay') ? '' : last.counterpart);
   if (!to) throw new Error('Could not tell who to reply to in this conversation.');
   const { data: inbox } = await admin.from('inboxes').select('*').eq('id', inboxId).eq('user_id', userId).single();
   if (!inbox) throw new Error('This inbox is no longer connected.');
   const base = (thread.at(-1)?.subject || last.subject || '').trim();
   const subject = /^re:/i.test(base) ? base : `Re: ${base}`;
-  const parent = lastIncoming ?? last;
+  const parent = lastIncoming ?? lastSent ?? last;
   const references = [parent.references_header, parent.message_id].filter(Boolean).join(' ').trim().slice(-4000);
   const messageId = `<${crypto.randomUUID()}@${(inbox as Inbox).email.split('@')[1] ?? 'mail'}>`;
   try {
