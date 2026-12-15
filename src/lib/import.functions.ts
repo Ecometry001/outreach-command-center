@@ -22,6 +22,11 @@ export const importContacts = createServerFn({ method: 'POST' }).middleware([req
     const db = untyped(context.supabase);
     const list = await db.from('contact_lists').select('id').eq('id', data.list_id).single();
     if (list.error) throw new Error('List not found.');
+    // Each account can hold up to 200,000 contacts so the shared database stays fast for everyone.
+    const { count: existing } = await db.from('contacts').select('id', { count: 'exact', head: true }).eq('user_id', context.userId);
+    const room = 200000 - (existing ?? 0);
+    if (room <= 0) throw new Error('Your account has reached 200,000 contacts. Delete old lists to make room.');
+    if (data.contacts.length > room) data.contacts = data.contacts.slice(0, room);
     const good = new Map<string, (typeof data.contacts)[number]>();
     let invalid = 0;
     for (const c of data.contacts) {
