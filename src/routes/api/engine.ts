@@ -17,6 +17,10 @@ export const Route = createFileRoute('/api/engine')({
           const { syncHistory } = await import('@/lib/mailbox.server');
           return Response.json({ history: await syncHistory(40000).catch((e: unknown) => [`mailbox sync error: ${e instanceof Error ? e.message : e}`]) });
         }
+        if (task === 'retest') {
+          const { retestInboxes } = await import('@/lib/mailbox.server');
+          return Response.json({ retest: await retestInboxes().catch((e: unknown) => [`retest error: ${e instanceof Error ? e.message : e}`]) });
+        }
         if (task === 'leads') {
           const { runLeadFollowups } = await import('@/lib/followups.server');
           return Response.json({ leads: await runLeadFollowups(40000).catch((e: unknown) => [`follow-up error: ${e instanceof Error ? e.message : e}`]) });

@@ -37,8 +37,19 @@ export function quotedPrintable(text: string) {
   }).join('\r\n').replace(/(^|\r\n)\./g, '$1..');
 }
 const displayName = (name: string) => /^[\x20-\x7e]*$/.test(name) ? `"${cleanHeader(name).replace(/["\\]/g, '')}"` : header(name);
-export function mailError(error: unknown) { const message=error instanceof Error?error.message:''; if(/535|534|authentication|invalid credentials|login failed/i.test(message))return 'Wrong password — for Gmail/Google Workspace use an App Password (2-Step Verification on, then myaccount.google.com/apppasswords). Other providers may also need an app password.'; if(/^5\d\d/.test(message))return 'The mail server refused this email: '+message.slice(0,160); return 'Could not connect to the mail server. Check the server settings, that IMAP is enabled, and try again.'; }
-async function smtpReply(wire: Wire, expected: number) { const raw=await wire.read(b=>/^\d{3} [^\r\n]*\r\n$/m.test(b.toString())); const lines=raw.toString().trim().split('\r\n'); const last=lines.at(-1)??''; if(Number(last.slice(0,3))!==expected)throw new Error(last.slice(0,300)); }
+export function mailError(error: unknown) {
+  const m = error instanceof Error ? error.message : String(error ?? '');
+  const said = (/(?:says?|said):\s*([\s\S]*)$/.exec(m)?.[1] ?? '').replace(/\s+/g, ' ').trim().slice(0, 220);
+  const quote = said ? ` (Server says: ${said})` : '';
+  if (/web ?login required|WEBALERT|5\.7\.14|log ?in (via|with) your web browser|please log in/i.test(m)) return `Google blocked this sign-in because it came from a new place (the app's server). Fix: open Gmail for this account in a browser, look for the security alert "Was this you?" (or check myaccount.google.com/notifications) and confirm it was you, then tap Test again.${quote}`;
+  if (/application-specific password required|5\.7\.9/i.test(m)) return `Google needs an App Password here, not your normal Gmail password. Create one at myaccount.google.com/apppasswords (2-Step Verification must be on).${quote}`;
+  if (/too many|try again later|temporar|throttl|rate limit/i.test(m)) return `The mail provider is limiting sign-ins for this account right now. Wait 15–30 minutes, then test again.${quote}`;
+  if (/account (is |has been )?(disabled|suspended|locked)|suspended|disabled for this account/i.test(m)) return `The provider says this account is disabled or locked. Sign in to it in a browser to fix it, then test again.${quote}`;
+  if (/535|534|authenticat|invalid credentials|login failed|not accepted|AUTHENTICATIONFAILED/i.test(m)) return `Wrong password. For Gmail/Google Workspace, use a 16-letter App Password (2-Step Verification on, then myaccount.google.com/apppasswords) — your normal Gmail password won't work. Other providers may also need an app password.${quote}`;
+  if (/^(SMTP: )?5\d\d/.test(m)) return 'The mail server refused this email: ' + m.replace(/^SMTP: /, '').slice(0, 200);
+  return `Could not connect to the mail server. Check the server settings, that IMAP is enabled, and try again.${quote}`;
+}
+async function smtpReply(wire: Wire, expected: number) { const raw=await wire.read(b=>/^\d{3} [^\r\n]*\r\n$/m.test(b.toString())); const lines=raw.toString().trim().split('\r\n'); const last=lines.at(-1)??''; if(Number(last.slice(0,3))!==expected)throw new Error(`${last.slice(0,3)} server says: ${lines.map(l=>l.slice(4)).join(' ').slice(0,400)}`); }
 export type MailServer = { smtp_host?: string; smtp_port?: number; imap_host?: string; imap_port?: number };
 async function smtpLogin(email: string, password: string, srv: MailServer = {}) { const wire=new Wire(srv.smtp_host||'smtp.gmail.com',srv.smtp_port||465);try { await smtpReply(wire,220);wire.write('EHLO outreachpro');await smtpReply(wire,250);wire.write('AUTH PLAIN '+Buffer.from(`\0${email}\0${password}`).toString('base64'));await smtpReply(wire,235);return wire; }catch(error){wire.close();throw error;} }
 export async function sendMail(inbox: { email: string; sender_name: string; signature: string } & MailServer, password: string, mail: {to:string;subject:string;body:string;messageId:string;inReplyTo?:string;references?:string}) {
@@ -54,11 +65,14 @@ export async function sendMail(inbox: { email: string; sender_name: string; sign
 class Imap {
   wire: Wire; tag=0;
   constructor(srv: MailServer = {}) { this.wire=new Wire(srv.imap_host||'imap.gmail.com',srv.imap_port||993); }
-  async command(command: string) { const tag=`A${++this.tag}`;this.wire.write(`${tag} ${command}`);const response=await this.wire.read(b=>new RegExp(`(?:^|\\r\\n)${tag} (?:OK|NO|BAD)[^\\r\\n]*\\r\\n`).test(b.toString())); if(!new RegExp(`${tag} OK`).test(response.toString()))throw new Error('IMAP authentication or mailbox access failed.');return response; }
+  async command(command: string) { const tag=`A${++this.tag}`;this.wire.write(`${tag} ${command}`);const response=await this.wire.read(b=>new RegExp(`(?:^|\\r\\n)${tag} (?:OK|NO|BAD)[^\\r\\n]*\\r\\n`).test(b.toString())); if(!new RegExp(`${tag} OK`).test(response.toString())){const reply=(new RegExp(`${tag} (?:NO|BAD)([^\\r\\n]*)`).exec(response.toString())?.[1]??'').trim();throw new Error(`IMAP ${command.startsWith('LOGIN')?'authentication':'command'} failed, server says: ${reply.slice(0,300)}`);}return response; }
   async login(email:string,password:string) { await this.wire.read(b=>/\* OK[^\r\n]*\r\n/.test(b.toString()));const quote=(s:string)=>'"'+s.replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"';await this.command(`LOGIN ${quote(email)} ${quote(password)}`); }
   close() { this.wire.close(); }
 }
-export async function testGmail(email:string,password:string,srv: MailServer = {}) { const smtp=await smtpLogin(email,password,srv);smtp.close();const imap=new Imap(srv);try{await imap.login(email,password);await imap.command('SELECT INBOX');}finally{imap.close();} }
+export async function testGmail(email:string,password:string,srv: MailServer = {}) {
+  try { const smtp=await smtpLogin(email,password,srv);smtp.close(); } catch(e) { throw new Error(`SMTP: ${e instanceof Error?e.message:e}`); }
+  const imap=new Imap(srv);try{await imap.login(email,password);await imap.command('SELECT INBOX');}finally{imap.close();}
+}
 export async function readGmail(email:string,password:string,lastUid:number,validity:string|null,srv: MailServer = {}) {
   const imap=new Imap(srv);try { await imap.login(email,password);const selected=(await imap.command('SELECT INBOX')).toString();const currentValidity=/UIDVALIDITY (\d+)/.exec(selected)?.[1]??'';
     const start=currentValidity!==validity?0:lastUid;
