@@ -158,15 +158,17 @@ export async function checkReplies(budgetMs = 25000) {
   const started = Date.now();
   const log: string[] = [];
   const { data: inboxes } = await admin.from('inboxes').select('*').eq('active', true).eq('status', 'connected').order('last_checked_at', { ascending: true, nullsFirst: true });
-  const { data: everyInbox } = await admin.from('inboxes').select('email');
-  const own = new Set((everyInbox ?? []).map(i => i.email.toLowerCase()));
+  const { data: everyInbox } = await admin.from('inboxes').select('email,user_id');
+  // Each account's own inboxes (warm-up traffic) are never prospects for that account.
+  const ownBy = new Map<string, Set<string>>();
+  for (const i of everyInbox ?? []) { const set = ownBy.get(i.user_id) ?? new Set<string>(); set.add(i.email.toLowerCase()); ownBy.set(i.user_id, set); }
   for (const inbox of inboxes ?? []) {
     if (Date.now() - started > budgetMs) break;
     try {
       const password = await passwordFor(inbox.id);
       const result = await readGmail(inbox.email, password, Number(inbox.imap_uid), inbox.imap_validity, inbox as never);
       let saved = 0;
-      for (const { parsed } of result.messages) saved += await handleIncoming(inbox, parsed as never, own);
+      for (const { parsed } of result.messages) saved += await handleIncoming(inbox, parsed as never, ownBy.get(inbox.user_id) ?? new Set());
       await admin.from('inboxes').update({ imap_uid: result.uid, imap_validity: result.validity, last_checked_at: new Date().toISOString() }).eq('id', inbox.id);
       log.push(`${inbox.email}: ${result.messages.length} new, ${saved} replies`);
     } catch (error) {
@@ -289,7 +291,8 @@ export async function runWarmup(budgetMs = 40000) {
     if (remaining <= 0) continue;
     const ticksLeft = Math.max(1, (21 - hour) * 12);
     if (Math.random() > remaining / ticksLeft) continue;
-    const others = inboxes.filter(i => i.id !== inbox.id);
+    const others = inboxes.filter(i => i.id !== inbox.id && i.user_id === inbox.user_id); // warm-up stays inside each account
+    if (!others.length) continue;
     const to = others[Math.floor(Math.random() * others.length)]!;
     const { subject, body } = warmupMessage(inbox.sender_name, to.sender_name);
     const messageId = newMessageId(inbox.email);
