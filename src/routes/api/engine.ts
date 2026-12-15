@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 
-// Called by database cron jobs (pg_cron + pg_net): ?task=send every 15 seconds, ?task=replies every 2 minutes, ?task=warmup every 5 minutes, ?task=history every minute.
+// Called by database cron jobs (pg_cron + pg_net): ?task=send every 15 seconds, ?task=replies every 2 minutes, ?task=warmup every 5 minutes, ?task=history every minute, ?task=leads every 5 minutes.
 // Sends due campaign emails and checks every inbox for new replies.
 export const Route = createFileRoute('/api/engine')({
   server: {
@@ -16,6 +16,10 @@ export const Route = createFileRoute('/api/engine')({
         if (task === 'history') {
           const { syncHistory } = await import('@/lib/mailbox.server');
           return Response.json({ history: await syncHistory(40000).catch((e: unknown) => [`mailbox sync error: ${e instanceof Error ? e.message : e}`]) });
+        }
+        if (task === 'leads') {
+          const { runLeadFollowups } = await import('@/lib/followups.server');
+          return Response.json({ leads: await runLeadFollowups(40000).catch((e: unknown) => [`follow-up error: ${e instanceof Error ? e.message : e}`]) });
         }
         if (task === 'warmup') return Response.json({ warmup: await runWarmup(40000).catch((e: unknown) => [`warm-up error: ${e instanceof Error ? e.message : e}`]) });
         const sent = task === 'replies' ? [] : await runScheduler(task === 'send' ? 40000 : 20000).catch((e: unknown) => [`scheduler error: ${e instanceof Error ? e.message : e}`]);

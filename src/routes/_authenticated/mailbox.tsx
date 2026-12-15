@@ -6,6 +6,7 @@ import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { settingsOptions } from '@/features/outreach/growth-data';
 import { useWorkspace, useAction, Heading, Empty, when } from '@/features/outreach/ui';
+import { Followups } from '@/features/outreach/followups';
 import { getMailbox, getConversation, replyConversation, syncMailboxNow, setHistoryLimit, type MailThread, type MailSync } from '@/lib/mailbox.functions';
 
 export const Route = createFileRoute('/_authenticated/mailbox')({
@@ -15,7 +16,7 @@ export const Route = createFileRoute('/_authenticated/mailbox')({
 });
 
 const LIMITS = [500, 1000, 2000, 5000];
-const css = `.mailbox-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}.mailbox-filters .search-input{max-width:260px}.mailbox-filters select.search-input{max-width:230px}.sync-strip{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}.sync-strip span{font-size:10px;background:var(--muted);border-radius:6px;padding:7px 9px;color:var(--muted-foreground)}.sync-strip b{color:var(--foreground);font-weight:550}.mail-row-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.mail-row-top small{flex-shrink:0;font-size:10px;color:var(--muted-foreground)}.mail-count{font-size:9px;background:var(--muted);border-radius:4px;padding:1px 5px;margin-left:5px;color:var(--muted-foreground)}.mail-back{display:none}@media(max-width:600px){.mailbox.has-selection .reply-list{display:none}.mailbox:not(.has-selection) .reply-thread{display:none}.mailbox .reply-list{max-height:none}.mail-back{display:inline-flex;margin-bottom:12px}}`;
+const css = `.mailbox-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}.mailbox-filters .search-input{max-width:260px}.mailbox-filters select.search-input{max-width:230px}.sync-strip{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}.sync-strip span{font-size:10px;background:var(--muted);border-radius:6px;padding:7px 9px;color:var(--muted-foreground)}.sync-strip b{color:var(--foreground);font-weight:550}.mail-row-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.mail-row-top small{flex-shrink:0;font-size:10px;color:var(--muted-foreground)}.mail-count{font-size:9px;background:var(--muted);border-radius:4px;padding:1px 5px;margin-left:5px;color:var(--muted-foreground)}.mail-back{display:none}.mail-tabs{display:flex;gap:6px;margin-bottom:14px}.mail-tabs button{font-size:12px;padding:8px 14px;border-radius:7px;border:1px solid var(--border);background:var(--card);color:var(--muted-foreground)}.mail-tabs button.on{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}@media(max-width:600px){.mailbox.has-selection .reply-list{display:none}.mailbox:not(.has-selection) .reply-thread{display:none}.mailbox .reply-list{max-height:none}.mail-back{display:inline-flex;margin-bottom:12px}}`;
 
 function Page() {
   const data = useWorkspace();
@@ -26,6 +27,7 @@ function Page() {
   const [typed, setTyped] = useState('');
   const [unread, setUnread] = useState(false);
   const [selected, setSelected] = useState<MailThread | null>(null);
+  const [view, setView] = useState<'mail' | 'followups'>('mail');
 
   const list = useInfiniteQuery({
     queryKey: ['mailbox', inbox, search, unread],
@@ -49,6 +51,12 @@ function Page() {
 
       <SyncStatus sync={sync} inboxes={data.inboxes} limit={historyLimit} />
 
+      <div className="mail-tabs">
+        <button className={view === 'mail' ? 'on' : ''} onClick={() => setView('mail')}>All mail</button>
+        <button className={view === 'followups' ? 'on' : ''} onClick={() => setView('followups')}>🔥 Follow-ups</button>
+      </div>
+
+      {view === 'followups' ? <Followups inboxEmail={inboxEmail} onOpen={t => { setInbox(null); setSearch(''); setTyped(''); setUnread(false); setSelected(t); setView('mail'); }} /> : <>
       <div className="mailbox-filters">
         <select className="search-input" value={inbox ?? ''} onChange={e => { setInbox(e.target.value || null); setSelected(null); }}>
           <option value="">All inboxes</option>
@@ -91,6 +99,7 @@ function Page() {
             </div>
           )}
       </section>
+      </>}
     </Shell>
   );
 }
