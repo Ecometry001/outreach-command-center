@@ -40,6 +40,9 @@ function Page() {
           <div className="field-heading"><CalendarClock size={15} /> Booking link</div>
           <label className="form-field">Calendar link for calls<input value={s.booking_link} onChange={set('booking_link')} placeholder="https://calendly.com/yourname/15min" /><small>AI reply drafts offer this link when a lead is ready to talk. It is never added to first emails.</small></label>
 
+          <div className="field-heading"><Sparkles size={15} /> Backup AI key (free)</div>
+          <label className="form-field">Google AI key<input value={s.ai_api_key ?? ''} onChange={set('ai_api_key')} placeholder="AIza…" autoComplete="off" /><small>When your Lovable AI allowance runs out, AI sorting, follow-up drafts and first lines switch to this key automatically, and back again when Lovable renews. Get one free at aistudio.google.com/apikey (sign in with Google → Create API key), then paste it here and Save.</small></label>
+
           <div className="field-heading"><Bell size={15} /> Instant alerts for interested replies</div>
           <label className="form-field">Send alerts to this email<input type="email" value={s.alert_email} onChange={set('alert_email')} placeholder="you@gmail.com" /><small>Sent from one of your connected inboxes when the AI marks a reply as Interested or a Question.</small></label>
           <div className="form-grid">
