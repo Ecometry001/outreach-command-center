@@ -58,7 +58,7 @@ function Page() {
     }
     setCleaning('');
     const { toast } = await import('sonner');
-    toast.success(removed ? `${removed} bounce emails moved to Trash. Their dead addresses are on your do-not-contact list, so they will never be emailed again.` : 'No bounce emails to clean.');
+    toast.success(removed ? `${removed} bounce and delivery notices moved to Trash. Dead addresses are on your do-not-contact list, so they will never be emailed again.` : 'Nothing to clean.');
     refresh();
   }
   const counts = pages[0]?.counts ?? {};
@@ -97,9 +97,9 @@ function Page() {
       </div>
 
       <div className="mailbox-filters">
-        <button className="button secondary" disabled={busy || !!cleaning} onClick={cleanBounces}><Trash2 size={15} />{cleaning || `Clean up bounces${counts.bounces ? ` (${counts.bounces})` : ''}`}</button>
+        <button className="button secondary" disabled={busy || !!cleaning} onClick={cleanBounces}><Trash2 size={15} />{cleaning || `Clean up bounces & delivery notices${(counts.bounces ?? 0) + (counts.delays ?? 0) ? ` (${(counts.bounces ?? 0) + (counts.delays ?? 0)})` : ''}`}</button>
         <label className="toggle"><input type="checkbox" checked={autoClean} onChange={e => run(() => setAutoClean({ data: { on: e.target.checked } }), e.target.checked ? 'Automatic clean-up on — new bounces go to Trash by themselves' : 'Automatic clean-up off').then(refresh)} />Clean up bounces automatically</label>
-        <small style={{ color: 'var(--muted-foreground)' }}>Dead addresses are saved to do-not-contact first. Bounces go to Gmail Trash (deleted after 30 days). “Delayed” notices are kept.</small>
+        <small style={{ color: 'var(--muted-foreground)' }}>Dead addresses are saved to do-not-contact first. Bounces and “delayed / not delivered” notices from Gmail go to Trash (deleted after 30 days). Real replies are never touched.</small>
       </div>
 
       <div className="kind-chips">
