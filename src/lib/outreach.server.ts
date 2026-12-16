@@ -13,6 +13,8 @@ type Row<T extends keyof Database['public']['Tables']> = Database['public']['Tab
 const newMessageId = (email: string) => `<${crypto.randomUUID()}@${email.split('@')[1] ?? 'gmail.com'}>`;
 const withRe = (subject: string) => (/^re:/i.test(subject.trim()) ? subject.trim() : `Re: ${subject.trim()}`);
 const isAuthFailure = (error: unknown) => /535|534|authentication|invalid credentials|login failed|IMAP authentication/i.test(error instanceof Error ? error.message : '');
+/** Gmail (or another provider) saying this account has hit its sending limit — the only reason an inbox is ever stopped automatically. */
+export const isSendingLimit = (error: unknown) => /5\.4\.5|sending (quota|limit)|daily (user )?sending|quota exceeded|limit exceeded|exceeded (the|your) .*limit|reached (a|the|its|your) .*limit|too many (messages|emails|recipients)|rate limit|4\.7\.28/i.test(error instanceof Error ? error.message : String(error ?? ''));
 
 async function passwordFor(inboxId: string) {
   const { data, error } = await admin.from('inbox_secrets').select('app_password').eq('inbox_id', inboxId).single();
@@ -132,6 +134,14 @@ async function sendStep({ enrollment, contact, steps, inbox, campaign, password 
     await sendMail(inbox, password, { to: contact.email, subject, body, messageId, ...(enrollment.last_message_id ? { inReplyTo: enrollment.last_message_id, references } : {}) });
   } catch (error) {
     const message = mailError(error);
+    if (isSendingLimit(error)) {
+      // Gmail says the daily limit is reached: stop this inbox for 24 hours, then it turns back on by itself.
+      // The email was not sent, so it stays in the queue and goes out later (from this or another inbox).
+      const until = new Date(Date.now() + 24 * 3600_000);
+      await admin.from('inboxes').update({ active: false, limit_paused_until: until.toISOString(), paused_reason: `Gmail says this inbox reached its sending limit. Paused for 24 hours — it turns back on by itself at ${until.toUTCString().slice(5, 22)} UTC.` } as never).eq('id', inbox.id);
+      await admin.from('enrollments').update({ status: 'pending', error_message: null, ...(enrollment.step_position === 0 ? { inbox_id: null } : {}) } as never).eq('id', enrollment.id);
+      return `${inbox.email}: sending limit reached, paused for 24 hours`;
+    }
     await admin.from('enrollments').update({ status: 'error', error_message: message }).eq('id', enrollment.id);
     if (isAuthFailure(error)) await admin.from('inboxes').update({ status: 'error', error_message: message }).eq('id', inbox.id);
     return `${inbox.email} failed: ${message}`;
