@@ -42,10 +42,10 @@ export async function sendAlert(userId: string, title: string, text: string) {
 const LABEL: Record<string, string | null> = { interested: 'interested', question: 'follow up later', not_interested: 'not interested', unsubscribe: 'not interested' };
 
 /** Sorts new replies with AI, stops contacts who asked to unsubscribe, and alerts on hot leads. */
-export async function runAiTriage(limit = 8) {
+export async function runAiTriage(limit = 15) {
   const log: string[] = [];
-  const { data: replies } = await admin.from('replies').select('id,user_id,inbox_id,contact_id,from_email,subject,body,label').is('ai_category', null).order('received_at', { ascending: true }).limit(limit);
-  for (const r of (replies ?? []) as { id: string; user_id: string; contact_id: string | null; from_email: string; subject: string; body: string; label: string | null }[]) {
+  const { data: replies } = await admin.from('replies').select('id,user_id,inbox_id,contact_id,from_email,subject,body,label,received_at').is('ai_category', null).order('received_at', { ascending: false }).limit(limit); // newest first, so fresh replies are sorted within a minute
+  for (const r of (replies ?? []) as { id: string; user_id: string; contact_id: string | null; from_email: string; subject: string; body: string; label: string | null; received_at: string }[]) {
     let result;
     try { result = await classifyReply(r.subject, r.body); } catch (e) { log.push(`AI triage paused: ${e instanceof Error ? e.message : e}`); break; }
     await admin.from('replies').update({ ai_category: result.category, ai_summary: result.summary, ...(r.label ? {} : { label: LABEL[result.category] ?? null }) }).eq('id', r.id);
@@ -57,7 +57,8 @@ export async function runAiTriage(limit = 8) {
       await admin.from('contacts').update({ status: 'unsubscribed' }).eq('user_id', r.user_id).eq('email', r.from_email);
       await admin.from('suppressions').upsert({ user_id: r.user_id, value: r.from_email.toLowerCase(), reason: 'asked to unsubscribe' }, { onConflict: 'user_id,value' });
     }
-    if (result.category === 'interested' || result.category === 'question') {
+    const fresh = Date.now() - new Date(r.received_at).getTime() < 2 * 86400000; // only alert for replies from the last 2 days
+    if ((result.category === 'interested' || result.category === 'question') && fresh) {
       const sent = await sendAlert(r.user_id, `${result.category === 'interested' ? '🔥 Interested reply' : '❓ Question'} from ${r.from_email}`, `${result.summary}\n\n"${r.body.slice(0, 600)}"\n\nOpen Outreacher Pro → Replies to answer.`);
       log.push(`${r.from_email}: ${result.category} (alert: ${sent.join(', ') || 'no alert set up'})`);
     } else log.push(`${r.from_email}: ${result.category}`);
