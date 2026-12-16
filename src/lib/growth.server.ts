@@ -117,22 +117,30 @@ export async function pickVariant(campaign: { id: string; ab_auto_winner?: boole
   return { index, ...versions[index]! };
 }
 
-/* ---------- Inbox health auto-pause ---------- */
+/* ---------- Inbox health warnings (never pauses) ---------- */
 
-/** Pauses inboxes that show trouble (many bounces or warm-up mail landing in spam) before Google locks them. */
+/**
+ * Watches each inbox for trouble (many bounces, or warm-up mail landing in spam) and WARNS — it never turns an
+ * inbox off. The warning shows on the Inboxes page and is sent once as an alert; it clears itself when things improve.
+ * Bounced addresses are already blocked forever, so the same address can never bounce twice.
+ */
 export async function runHealthCheck() {
   const log: string[] = [];
   const { data } = await admin.rpc('inbox_health');
-  for (const h of (data ?? []) as { inbox_id: string; sent_24h: number; bounced_24h: number; warm_inbox: number; warm_spam: number }[]) {
-    let reason = '';
-    if (h.bounced_24h >= 5 && h.bounced_24h / Math.max(h.sent_24h, 1) > 0.08) reason = `Paused automatically: ${h.bounced_24h} bounces recently (over 8%). Clean or verify your list, then turn it back on.`;
-    const warm = h.warm_inbox + h.warm_spam;
-    if (warm >= 10 && h.warm_spam / warm > 0.4) reason = `Paused automatically: ${Math.round((h.warm_spam / warm) * 100)}% of warm-up emails landed in Spam. Keep warm-up running a few more days, then turn it back on.`;
-    if (!reason) continue;
-    await admin.from('inboxes').update({ active: false, paused_reason: reason }).eq('id', h.inbox_id);
-    const { data: inbox } = await admin.from('inboxes').select('user_id,email').eq('id', h.inbox_id).single();
-    if (inbox) await sendAlert(inbox.user_id, `⚠️ ${inbox.email} was paused`, reason).catch(() => undefined);
-    log.push(`${h.inbox_id}: ${reason}`);
+  const health = new Map(((data ?? []) as { inbox_id: string; sent_24h: number; bounced_24h: number; warm_inbox: number; warm_spam: number }[]).map(h => [h.inbox_id, h]));
+  const { data: inboxes } = await admin.from('inboxes').select('id,user_id,email,paused_reason').eq('status', 'connected');
+  for (const inbox of (inboxes ?? []) as { id: string; user_id: string; email: string; paused_reason: string | null }[]) {
+    const h = health.get(inbox.id);
+    let warning: string | null = null;
+    if (h && h.bounced_24h >= 10 && h.bounced_24h / Math.max(h.sent_24h, 1) > 0.1) warning = `Heads up: more than 10% of this inbox’s emails bounced in the last 24 hours. Still sending — run “Deep verify emails” on your lists to keep this inbox healthy.`;
+    const warm = h ? h.warm_inbox + h.warm_spam : 0;
+    if (h && warm >= 10 && h.warm_spam / warm > 0.4) warning = `Heads up: over 40% of warm-up emails landed in Spam. Still sending — keep warm-up on and send a little less from this inbox for a few days.`;
+    if (warning === inbox.paused_reason) continue;
+    await admin.from('inboxes').update({ paused_reason: warning }).eq('id', inbox.id);
+    if (warning) {
+      await sendAlert(inbox.user_id, `⚠️ ${inbox.email} needs attention`, warning).catch(() => undefined);
+      log.push(`${inbox.email}: ${warning}`);
+    }
   }
   return log;
 }

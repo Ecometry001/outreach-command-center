@@ -46,7 +46,7 @@ function Page() {
                 <span className={`status ${inbox.status}`}>{inbox.status === 'connected' ? 'Connected' : inbox.status === 'error' ? 'Error' : 'Not tested'}</span>
               </div>
               {inbox.error_message && <p className="error-note">{inbox.error_message}</p>}
-              {(inbox as { paused_reason?: string | null }).paused_reason && !inbox.active && <p className="error-note">⚠ {(inbox as { paused_reason?: string | null }).paused_reason}</p>}
+              {(inbox as { paused_reason?: string | null }).paused_reason && <p className="error-note">⚠ {(inbox as { paused_reason?: string | null }).paused_reason}</p>}
               <div className="record-card-body"><span>Sent today</span><strong>{sentToday(inbox.id)} / {inbox.daily_limit}</strong></div>
               <div className="progress-track"><i style={{ width: `${Math.min(100, (sentToday(inbox.id) / inbox.daily_limit) * 100)}%` }} /></div>
               <p className="variable-help">Last reply check: {when(inbox.last_checked_at)}</p>
