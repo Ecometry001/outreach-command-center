@@ -191,8 +191,8 @@ export async function syncHistory(budgetMs = 40000, userId?: string) {
 }
 
 /**
- * Bounce clean-up: moves bounce notices (hard failures only, never "delayed") to the inbox's Trash and removes
- * them from the app. The dead address was already added to the do-not-contact list when the bounce arrived.
+ * Bounce clean-up: moves Gmail's delivery notices (bounces and "delayed" messages) to the inbox's Trash and removes
+ * them from the app. Hard-bounced addresses were already added to the do-not-contact list when the bounce arrived.
  * Runs for one account (button) or for every account with automatic clean-up on (background).
  */
 export async function cleanBounces(budgetMs = 12000, userId?: string) {
@@ -209,7 +209,7 @@ export async function cleanBounces(budgetMs = 12000, userId?: string) {
   }
   for (const inbox of (inboxes ?? []) as Inbox[]) {
     if (Date.now() > deadline || skipUsers.has(inbox.user_id)) continue;
-    const { data: rows } = await admin.from('mailbox_messages').select('id,uid').eq('inbox_id', inbox.id).eq('folder', 'inbox').eq('kind', 'bounce').not('uid', 'is', null).limit(400);
+    const { data: rows } = await admin.from('mailbox_messages').select('id,uid').eq('inbox_id', inbox.id).eq('folder', 'inbox').in('kind', ['bounce', 'delay']).not('uid', 'is', null).limit(400);
     const list = (rows ?? []) as { id: string; uid: number }[];
     if (!list.length) continue;
     let session: MailboxSession | null = null;
@@ -218,14 +218,14 @@ export async function cleanBounces(budgetMs = 12000, userId?: string) {
       await session.trash('INBOX', list.map(r => r.uid));
       for (let i = 0; i < list.length; i += 200) await admin.from('mailbox_messages').delete().in('id', list.slice(i, i + 200).map(r => r.id));
       removed += list.length;
-      log.push(`${inbox.email}: ${list.length} bounces moved to Trash`);
+      log.push(`${inbox.email}: ${list.length} delivery notices moved to Trash`);
     } catch (error) {
       log.push(`${inbox.email}: bounce clean-up failed (${mailError(error)})`);
     } finally { session?.close(); }
   }
   let remaining = 0;
   if (userId) {
-    const { count } = await admin.from('mailbox_messages').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('folder', 'inbox').eq('kind', 'bounce').not('uid', 'is', null);
+    const { count } = await admin.from('mailbox_messages').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('folder', 'inbox').in('kind', ['bounce', 'delay']).not('uid', 'is', null);
     remaining = count ?? 0;
   }
   return { removed, remaining, log };
