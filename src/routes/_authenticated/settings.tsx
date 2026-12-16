@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RefreshCw, LogOut, Bell, Sparkles, Ban, FileText, Trash2, Plus, Pencil, CalendarClock } from 'lucide-react';
 import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
@@ -9,6 +9,7 @@ import { runEngineNow } from '@/lib/outreach.functions';
 import { getSettings, saveSettings, testAlert, addSuppressions, removeSuppression, saveTemplate, deleteTemplate } from '@/lib/growth.functions';
 import { supabase } from '@/integrations/supabase/client';
 import { settingsOptions } from '@/features/outreach/growth-data';
+import { getVerifierKey, saveVerifierKey } from '@/lib/verify.functions';
 
 export const Route = createFileRoute('/_authenticated/settings')({
   head: () => pageHead('Settings'),
@@ -42,6 +43,7 @@ function Page() {
 
           <div className="field-heading"><Sparkles size={15} /> Backup AI key (free)</div>
           <label className="form-field">Google AI key<input value={s.ai_api_key ?? ''} onChange={set('ai_api_key')} placeholder="AIza…" autoComplete="off" /><small>When your Lovable AI allowance runs out, AI sorting, follow-up drafts and first lines switch to this key automatically, and back again when Lovable renews. Get one free at aistudio.google.com/apikey (sign in with Google → Create API key), then paste it here and Save.</small></label>
+          <VerifierKey />
 
           <div className="field-heading"><Bell size={15} /> Instant alerts for interested replies</div>
           <label className="form-field">Send alerts to this email<input type="email" value={s.alert_email} onChange={set('alert_email')} placeholder="you@gmail.com" /><small>Sent from one of your connected inboxes when the AI marks a reply as Interested or a Question.</small></label>
@@ -106,5 +108,21 @@ function TemplateForm({ template, onClose }: { template: Template | null; onClos
         <div className="modal-actions"><button type="button" className="button secondary" onClick={onClose}>Cancel</button><button className="button primary" disabled={busy}>Save</button></div>
       </form>
     </Modal>
+  );
+}
+
+/** Optional MillionVerifier key for mailbox-level checks (saved on its own, so the main form is unchanged). */
+function VerifierKey() {
+  const { run, busy } = useAction();
+  const [key, setKey] = useState<string | null>(null);
+  useEffect(() => { getVerifierKey().then(r => setKey(r.key)).catch(() => setKey('')); }, []);
+  return (
+    <div className="form-field">Mailbox checker key (MillionVerifier, optional)
+      <div style={{ display: 'flex', gap: 6 }}>
+        <input value={key ?? ''} onChange={e => setKey(e.target.value)} placeholder={key === null ? 'Loading…' : 'Paste your API key'} autoComplete="off" style={{ flex: 1 }} />
+        <button type="button" className="button secondary" disabled={busy || key === null} onClick={() => run(() => saveVerifierKey({ data: { key: key ?? '' } }), r => r.credits === null ? 'Key removed' : `Key works — ${r.credits.toLocaleString()} checks left`)}>Save key</button>
+      </div>
+      <small>Makes “Deep verify emails” ask each recipient’s mail server whether that exact mailbox exists, and flags catch-all domains — the deepest check there is. Without it, verification still checks format, typos, dead domains, closed stores and past bounces for free. Get a key at millionverifier.com (100 free checks, then paid credits) → API page → copy it here.</small>
+    </div>
   );
 }

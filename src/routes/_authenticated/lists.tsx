@@ -6,7 +6,8 @@ import { writeFirstLines } from '@/lib/growth.functions';
 import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { useWorkspace, useAction, Modal, Heading, Empty } from '@/features/outreach/ui';
-import { saveList, addContacts, deleteRecord, updateRecord, verifyList, type Workspace } from '@/lib/outreach.functions';
+import { saveList, addContacts, deleteRecord, updateRecord, type Workspace } from '@/lib/outreach.functions';
+import { deepVerifyList } from '@/lib/verify.functions';
 import { importContacts, listContacts } from '@/lib/import.functions';
 import { parseTable, guessColumn, buildLeads, buildEmailList, type Mapping, type LeadContact } from '@/lib/lead-import';
 
@@ -66,16 +67,17 @@ function ListDetail({ list, onBack }: { list: List; onBack: () => void }) {
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState('');
   async function verify() {
-    let checked = 0, invalid = 0, risky = 0;
+    let checked = 0, invalid = 0, risky = 0, closed = 0, mailboxes = 0, deep = false, keyProblem = '';
     for (let round = 0; round < 2000; round++) {
-      const r = await run(() => verifyList({ data: { list_id: list.id } }));
+      const r = await run(() => deepVerifyList({ data: { list_id: list.id } }));
       if (!r) break;
-      checked += r.checked; invalid += r.invalid; risky += r.risky;
+      checked += r.checked; invalid += r.invalid; risky += r.risky; closed += r.closed; mailboxes += r.mailboxes; deep ||= r.deep; keyProblem ||= r.keyProblem;
       setProgress(`Checked ${checked} · ${invalid} invalid · ${r.remaining} left`);
       if (!r.remaining || (!r.checked && round > 2)) break;
     }
     const { toast } = await import('sonner');
-    toast.success(`Verification done: ${checked} checked, ${invalid} invalid removed from sending, ${risky} role addresses (info@, sales@) kept but risky.`);
+    toast.success(`Deep check done: ${checked} checked · ${invalid} removed from sending (${closed} dead domains or closed stores${deep ? `, ${mailboxes} mailboxes that don’t exist` : ''}) · ${risky} risky kept (role or catch-all).`, { duration: 12000 });
+    if (keyProblem) toast.error(`Mailbox checker key problem: ${keyProblem}. The free checks still ran.`);
     setProgress('');
     refresh();
   }
@@ -109,7 +111,7 @@ function ListDetail({ list, onBack }: { list: List; onBack: () => void }) {
   const total = page.data?.pages[0]?.total ?? countOf(list);
   return <>
     <button className="text-link" onClick={onBack}><ArrowLeft size={14} />All lists</button>
-    <Heading eyebrow="LIST" title={list.name} text={`${countOf(list).toLocaleString()} contacts`} action={<div className="toolbar"><button className="button secondary" disabled={busy} onClick={verify}><ShieldCheck size={15} />{progress || 'Verify emails'}</button><button className="button secondary" disabled={busy} onClick={aiLines}><Sparkles size={15} />{lines || 'AI first lines'}</button><button className="button secondary" onClick={() => setAdding(true)}><UserPlus size={15} />Add one</button><button className="button primary" onClick={() => setImporting(true)}><Upload size={15} />Add leads / emails</button></div>} />
+    <Heading eyebrow="LIST" title={list.name} text={`${countOf(list).toLocaleString()} contacts`} action={<div className="toolbar"><button className="button secondary" disabled={busy} onClick={verify}><ShieldCheck size={15} />{progress || 'Deep verify emails'}</button><button className="button secondary" disabled={busy} onClick={aiLines}><Sparkles size={15} />{lines || 'AI first lines'}</button><button className="button secondary" onClick={() => setAdding(true)}><UserPlus size={15} />Add one</button><button className="button primary" onClick={() => setImporting(true)}><Upload size={15} />Add leads / emails</button></div>} />
     <section className="panel">
       <div className="content-panel" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <form onSubmit={e => { e.preventDefault(); setSearch(typed.trim()); }} style={{ display: 'flex', gap: 6, flex: 1, minWidth: 220 }}><input className="search-input" placeholder="Search email, store, name, website" value={typed} onChange={e => setTyped(e.target.value)} /><button className="button secondary">Search</button></form>
@@ -153,7 +155,7 @@ function AddContact({ listId, onClose }: { listId: string; onClose: () => void }
   );
 }
 
-const CHECK_LABEL: Record<string, string> = { valid: '✓ valid', role: '⚠ role address', bad_syntax: '✗ bad format', disposable: '✗ disposable', no_mail_server: '✗ no mail server' };
+const CHECK_LABEL: Record<string, string> = { valid: '✓ valid', role: '⚠ role address', catch_all: '⚠ catch-all domain', unknown: '⚠ unknown', bad_syntax: '✗ bad format', typo_domain: '✗ typo domain', disposable: '✗ disposable', placeholder: '✗ fake / placeholder', no_domain: '✗ domain doesn’t exist', no_mail_server: '✗ no mail server', parked_domain: '✗ domain for sale', store_closed: '✗ store closed', mailbox_not_found: '✗ mailbox doesn’t exist', bounced_before: '✗ bounced before' };
 const MAPPINGS: { value: Mapping; label: string }[] = [
   { value: 'email', label: 'Email(s) — finds every email in it' }, { value: 'company', label: 'Store / company name' }, { value: 'website', label: 'Website / store link' },
   { value: 'first_name', label: 'First name' }, { value: 'last_name', label: 'Last name' }, { value: 'full_name', label: 'Full name (split into first/last)' },
