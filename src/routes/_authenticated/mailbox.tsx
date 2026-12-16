@@ -1,13 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
-import { Inbox as InboxIcon, RefreshCw, Send, Search, ArrowLeft, Mail } from 'lucide-react';
+import { Inbox as InboxIcon, RefreshCw, Send, Search, ArrowLeft, Mail, Trash2 } from 'lucide-react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { settingsOptions } from '@/features/outreach/growth-data';
 import { useWorkspace, useAction, Heading, Empty, when } from '@/features/outreach/ui';
 import { Followups } from '@/features/outreach/followups';
-import { getMailbox, getConversation, replyConversation, syncMailboxNow, setHistoryLimit, type MailThread, type MailSync, type MailKind } from '@/lib/mailbox.functions';
+import { getMailbox, getConversation, replyConversation, syncMailboxNow, setHistoryLimit, cleanBouncesNow, setAutoClean, type MailThread, type MailSync, type MailKind } from '@/lib/mailbox.functions';
 
 export const Route = createFileRoute('/_authenticated/mailbox')({
   head: () => pageHead('Mailbox'),
@@ -45,6 +45,22 @@ function Page() {
   const threads = pages.flatMap(p => p.threads);
   const sync = pages[0]?.sync ?? [];
   const historyLimit = pages[0]?.historyLimit ?? 1000;
+  const autoClean = pages[0]?.autoClean ?? true;
+  const [cleaning, setCleaning] = useState('');
+  async function cleanBounces() {
+    let removed = 0;
+    for (let round = 0; round < 60; round++) {
+      setCleaning(`Cleaning… ${removed} removed`);
+      const r = await run(() => cleanBouncesNow());
+      if (!r) break;
+      removed += r.removed;
+      if (!r.remaining || !r.removed) break;
+    }
+    setCleaning('');
+    const { toast } = await import('sonner');
+    toast.success(removed ? `${removed} bounce emails moved to Trash. Their dead addresses are on your do-not-contact list, so they will never be emailed again.` : 'No bounce emails to clean.');
+    refresh();
+  }
   const counts = pages[0]?.counts ?? {};
   const inboxEmail = (id: string) => data.inboxes.find(i => i.id === id)?.email ?? '';
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['mailbox'] });
@@ -78,6 +94,12 @@ function Page() {
             {[...new Set([...LIMITS, historyLimit])].sort((a, b) => a - b).map(n => <option key={n} value={n}>{n.toLocaleString()} emails</option>)}
           </select>
         </label>
+      </div>
+
+      <div className="mailbox-filters">
+        <button className="button secondary" disabled={busy || !!cleaning} onClick={cleanBounces}><Trash2 size={15} />{cleaning || `Clean up bounces${counts.bounces ? ` (${counts.bounces})` : ''}`}</button>
+        <label className="toggle"><input type="checkbox" checked={autoClean} onChange={e => run(() => setAutoClean({ data: { on: e.target.checked } }), e.target.checked ? 'Automatic clean-up on — new bounces go to Trash by themselves' : 'Automatic clean-up off').then(refresh)} />Clean up bounces automatically</label>
+        <small style={{ color: 'var(--muted-foreground)' }}>Dead addresses are saved to do-not-contact first. Bounces go to Gmail Trash (deleted after 30 days). “Delayed” notices are kept.</small>
       </div>
 
       <div className="kind-chips">

@@ -181,6 +181,24 @@ export async function openMailbox(email: string, password: string, srv: MailServ
       return parseFetchResponse(await big(`UID FETCH ${uids.join(',')} (${items})`));
     },
     async parse(source: Buffer) { return PostalMime.parse(new Uint8Array(source)); },
+    /** Moves messages to the account's Trash (Gmail deletes them for good after 30 days). Returns how many were moved. */
+    async trash(folder: string, uids: number[]) {
+      if (!uids.length) return 0;
+      const list = (await imap.command('LIST "" "*"')).toString();
+      const rows = [...list.matchAll(/\* LIST \(([^)]*)\) (?:"[^"]*"|NIL) ("?)(.+?)\2\r?$/gm)];
+      const trashName = rows.find(r => /\\Trash/i.test(r[1] ?? ''))?.[3] ?? rows.find(r => /^(\[gmail\]\/trash|\[google mail\]\/bin|trash|deleted items|deleted messages|inbox\.trash)$/i.test(r[3] ?? ''))?.[3];
+      await imap.command(`SELECT ${quoteImap(folder)}`);
+      for (let i = 0; i < uids.length; i += 200) {
+        const set = uids.slice(i, i + 200).join(',');
+        if (trashName && /\bMOVE\b/i.test(caps)) await imap.command(`UID MOVE ${set} ${quoteImap(trashName)}`);
+        else {
+          if (trashName) await imap.command(`UID COPY ${set} ${quoteImap(trashName)}`);
+          await imap.command(`UID STORE ${set} +FLAGS.SILENT (\\Deleted)`);
+          await imap.command(`UID EXPUNGE ${set}`).catch(() => imap.command('EXPUNGE'));
+        }
+      }
+      return uids.length;
+    },
     close() { imap.close(); },
   };
 }

@@ -15,7 +15,10 @@ export const Route = createFileRoute('/api/engine')({
         const task = new URL(request.url).searchParams.get('task') ?? 'all';
         if (task === 'history') {
           const { syncHistory } = await import('@/lib/mailbox.server');
-          return Response.json({ history: await syncHistory(40000).catch((e: unknown) => [`mailbox sync error: ${e instanceof Error ? e.message : e}`]) });
+          const history = await syncHistory(32000).catch((e: unknown) => [`mailbox sync error: ${e instanceof Error ? e.message : e}`]);
+          const { cleanBounces } = await import('@/lib/mailbox.server');
+          const cleaned = await cleanBounces(9000).then(r => r.log).catch((e: unknown) => [`bounce clean-up error: ${e instanceof Error ? e.message : e}`]);
+          return Response.json({ history, cleaned });
         }
         if (task === 'retest') {
           const { retestInboxes } = await import('@/lib/mailbox.server');

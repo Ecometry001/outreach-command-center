@@ -18,7 +18,7 @@ export const getMailbox = createServerFn({ method: 'POST' }).middleware([require
     const [threads, sync, settings, counts] = await Promise.all([
       db.rpc('mailbox_threads', { p_inbox: data.inbox_id, p_search: data.search || null, p_unread: data.unread, p_limit: 50, p_offset: data.offset, p_kind: data.kind }),
       db.from('mailbox_sync').select('inbox_id,folder,stored,total,done,error,synced_at'),
-      db.from('app_settings').select('history_limit').eq('user_id', context.userId).maybeSingle(),
+      db.from('app_settings').select('history_limit,auto_clean_bounces').eq('user_id', context.userId).maybeSingle(),
       db.rpc('mailbox_kind_counts'),
     ]);
     if (threads.error) throw new Error(threads.error.message);
@@ -26,6 +26,7 @@ export const getMailbox = createServerFn({ method: 'POST' }).middleware([require
       threads: (threads.data ?? []) as MailThread[],
       sync: (sync.data ?? []) as MailSync[],
       historyLimit: (settings.data as { history_limit?: number } | null)?.history_limit ?? 1000,
+      autoClean: (settings.data as { auto_clean_bounces?: boolean } | null)?.auto_clean_bounces ?? true,
       counts: (((counts.data ?? []) as Record<string, number>[])[0] ?? {}) as Partial<Record<'replies' | 'bounces' | 'delays' | 'auto', number>>,
     };
   });
@@ -50,6 +51,22 @@ export const syncMailboxNow = createServerFn({ method: 'POST' }).middleware([req
   const { syncHistory } = await import('./mailbox.server');
   return { log: await syncHistory(25000, context.userId) };
 });
+
+/** Moves bounce notices to Trash in every inbox (the dead addresses are already on the do-not-contact list). Call again while `remaining` > 0. */
+export const cleanBouncesNow = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
+  await owner(untyped(context.supabase));
+  const { cleanBounces } = await import('./mailbox.server');
+  return cleanBounces(22000, context.userId);
+});
+
+export const setAutoClean = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator(d => z.object({ on: z.boolean() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const db = untyped(context.supabase); await owner(db);
+    const { error } = await db.from('app_settings').upsert({ user_id: context.userId, auto_clean_bounces: data.on, updated_at: new Date().toISOString() });
+    if (error) throw new Error(error.message);
+    return { ok: true };
+  });
 
 export const setHistoryLimit = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .inputValidator(d => z.object({ limit: z.number().int().min(100).max(10000) }).parse(d))

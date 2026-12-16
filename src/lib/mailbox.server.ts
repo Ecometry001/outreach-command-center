@@ -190,6 +190,47 @@ export async function syncHistory(budgetMs = 40000, userId?: string) {
   return log;
 }
 
+/**
+ * Bounce clean-up: moves bounce notices (hard failures only, never "delayed") to the inbox's Trash and removes
+ * them from the app. The dead address was already added to the do-not-contact list when the bounce arrived.
+ * Runs for one account (button) or for every account with automatic clean-up on (background).
+ */
+export async function cleanBounces(budgetMs = 12000, userId?: string) {
+  const deadline = Date.now() + budgetMs;
+  const log: string[] = [];
+  let removed = 0;
+  let query = admin.from('inboxes').select('*').eq('status', 'connected');
+  if (userId) query = query.eq('user_id', userId);
+  const { data: inboxes } = await query;
+  let skipUsers = new Set<string>();
+  if (!userId) {
+    const { data: off } = await admin.from('app_settings').select('user_id').eq('auto_clean_bounces', false);
+    skipUsers = new Set(((off ?? []) as { user_id: string }[]).map(r => r.user_id));
+  }
+  for (const inbox of (inboxes ?? []) as Inbox[]) {
+    if (Date.now() > deadline || skipUsers.has(inbox.user_id)) continue;
+    const { data: rows } = await admin.from('mailbox_messages').select('id,uid').eq('inbox_id', inbox.id).eq('folder', 'inbox').eq('kind', 'bounce').not('uid', 'is', null).limit(400);
+    const list = (rows ?? []) as { id: string; uid: number }[];
+    if (!list.length) continue;
+    let session: MailboxSession | null = null;
+    try {
+      session = await openMailbox(inbox.email, await passwordFor(inbox.id), inbox);
+      await session.trash('INBOX', list.map(r => r.uid));
+      for (let i = 0; i < list.length; i += 200) await admin.from('mailbox_messages').delete().in('id', list.slice(i, i + 200).map(r => r.id));
+      removed += list.length;
+      log.push(`${inbox.email}: ${list.length} bounces moved to Trash`);
+    } catch (error) {
+      log.push(`${inbox.email}: bounce clean-up failed (${mailError(error)})`);
+    } finally { session?.close(); }
+  }
+  let remaining = 0;
+  if (userId) {
+    const { count } = await admin.from('mailbox_messages').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('folder', 'inbox').eq('kind', 'bounce').not('uid', 'is', null);
+    remaining = count ?? 0;
+  }
+  return { removed, remaining, log };
+}
+
 /** Tests inboxes that are in an error state again and saves the provider's exact reason. */
 export async function retestInboxes(onlyId?: string) {
   let q = admin.from('inboxes').select('*').eq('status', 'error');
