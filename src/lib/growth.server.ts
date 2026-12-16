@@ -6,8 +6,8 @@ import { classifyReply, readWebsite, writeFirstLine } from './ai.server';
 
 const admin = supabaseAdmin as unknown as SupabaseClient;
 
-export type Settings = { offer: string; alert_email: string; telegram_token: string; telegram_chat_id: string; booking_link: string };
-export const EMPTY_SETTINGS: Settings = { offer: '', alert_email: '', telegram_token: '', telegram_chat_id: '', booking_link: '' };
+export type Settings = { offer: string; alert_email: string; telegram_token: string; telegram_chat_id: string; booking_link: string; ai_api_key: string };
+export const EMPTY_SETTINGS: Settings = { offer: '', alert_email: '', telegram_token: '', telegram_chat_id: '', booking_link: '', ai_api_key: '' };
 
 export async function settingsFor(db: SupabaseClient, userId: string): Promise<Settings> {
   const { data } = await db.from('app_settings').select('*').eq('user_id', userId).maybeSingle();

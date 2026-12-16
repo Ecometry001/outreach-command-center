@@ -7,7 +7,7 @@ const untyped = (db: unknown) => db as SupabaseClient;
 const owner = async (db: SupabaseClient) => { const r = await db.rpc('is_workspace_owner'); if (r.data !== true) throw new Error('Only the workspace owner can do this.'); };
 
 /* ---------- Settings & alerts ---------- */
-const settingsSchema = z.object({ offer: z.string().max(3000), alert_email: z.string().trim().max(200), telegram_token: z.string().trim().max(200), telegram_chat_id: z.string().trim().max(100), booking_link: z.string().trim().max(500) });
+const settingsSchema = z.object({ offer: z.string().max(3000), alert_email: z.string().trim().max(200), telegram_token: z.string().trim().max(200), telegram_chat_id: z.string().trim().max(100), booking_link: z.string().trim().max(500), ai_api_key: z.string().trim().max(200).default('') });
 
 export const getSettings = createServerFn({ method: 'GET' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
   const { settingsFor } = await import('./growth.server');
