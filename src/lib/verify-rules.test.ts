@@ -42,3 +42,13 @@ describe('verifier mapping', () => {
     expect(PARKED_MX.test('aspmx.l.google.com')).toBe(false);
   });
 });
+
+import { isSendingLimit } from './outreach.server';
+describe('sending limit detection', () => {
+  it('only matches real limit messages', () => {
+    expect(isSendingLimit(new Error('550 server says: 5.4.5 Daily user sending limit exceeded.'))).toBe(true);
+    expect(isSendingLimit(new Error('421 server says: 4.7.28 Our system has detected an unusual rate'))).toBe(true);
+    expect(isSendingLimit(new Error('550 server says: 5.1.1 The email account that you tried to reach does not exist'))).toBe(false);
+    expect(isSendingLimit(new Error('535 server says: Username and Password not accepted'))).toBe(false);
+  });
+});

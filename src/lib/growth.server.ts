@@ -128,8 +128,16 @@ export async function runHealthCheck() {
   const log: string[] = [];
   const { data } = await admin.rpc('inbox_health');
   const health = new Map(((data ?? []) as { inbox_id: string; sent_24h: number; bounced_24h: number; warm_inbox: number; warm_spam: number }[]).map(h => [h.inbox_id, h]));
-  const { data: inboxes } = await admin.from('inboxes').select('id,user_id,email,paused_reason').eq('status', 'connected');
-  for (const inbox of (inboxes ?? []) as { id: string; user_id: string; email: string; paused_reason: string | null }[]) {
+  const { data: inboxes } = await admin.from('inboxes').select('id,user_id,email,paused_reason,limit_paused_until').eq('status', 'connected');
+  for (const inbox of (inboxes ?? []) as { id: string; user_id: string; email: string; paused_reason: string | null; limit_paused_until: string | null }[]) {
+    if (inbox.limit_paused_until) {
+      // Stopped because Gmail reported its sending limit: turn it back on once the 24 hours are over.
+      if (new Date(inbox.limit_paused_until).getTime() <= Date.now()) {
+        await admin.from('inboxes').update({ active: true, limit_paused_until: null, paused_reason: null }).eq('id', inbox.id);
+        log.push(`${inbox.email}: sending limit pause over, turned back on`);
+      }
+      continue;
+    }
     const h = health.get(inbox.id);
     let warning: string | null = null;
     if (h && h.bounced_24h >= 10 && h.bounced_24h / Math.max(h.sent_24h, 1) > 0.1) warning = `Heads up: more than 10% of this inbox’s emails bounced in the last 24 hours. Still sending — run “Deep verify emails” on your lists to keep this inbox healthy.`;
