@@ -38,7 +38,7 @@ const ROBOT = /(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?
 export const getReplyBoard = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
   const db = untyped(context.supabase);
   const [threads, leads] = await Promise.all([
-    db.from('mailbox_thread_index').select('inbox_id,thread_key,subject,counterpart,counterpart_name,snippet,last_at,last_in_at,messages,unread,has_reply,has_bounce,has_auto,bounced_email').eq('has_reply', true).not('last_in_at', 'is', null).order('last_in_at', { ascending: false }).limit(1500),
+    db.from('mailbox_thread_index').select('inbox_id,thread_key,subject,counterpart,counterpart_name,snippet,last_at,last_in_at,messages,unread,has_reply,has_bounce,has_auto,bounced_email').eq('has_reply', true).eq('has_sent', true).not('last_in_at', 'is', null).order('last_in_at', { ascending: false }).limit(1500),
     db.from('mailbox_leads').select('inbox_id,thread_key,ai_status,last_inbound_at,last_outbound_at').limit(5000),
   ]);
   if (threads.error) throw new Error(threads.error.message);
