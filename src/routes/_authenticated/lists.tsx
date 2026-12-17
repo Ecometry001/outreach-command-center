@@ -1,9 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { UsersRound, Plus, Upload, Trash2, UserPlus, ArrowLeft, ShieldCheck, Sparkles, FileSpreadsheet, ClipboardList, Search } from 'lucide-react';
-import { writeFirstLines } from '@/lib/growth.functions';
-import { scanWebsites } from '@/lib/scan.functions';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { UsersRound, Plus, Upload, Trash2, UserPlus, ArrowLeft, ShieldCheck, FileSpreadsheet, ClipboardList, Search, Mail, CheckCircle2, Clock } from 'lucide-react';
+import { scanWebsites, scanStats } from '@/lib/scan.functions';
+import { personalize } from '@/lib/outreach-rules';
 import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { useWorkspace, useAction, Modal, Heading, Empty } from '@/features/outreach/ui';
@@ -82,21 +82,6 @@ function ListDetail({ list, onBack }: { list: List; onBack: () => void }) {
     setProgress('');
     refresh();
   }
-  const [lines, setLines] = useState('');
-  async function aiLines() {
-    let written = 0;
-    for (let round = 0; round < 4000; round++) {
-      const r = await run(() => writeFirstLines({ data: { list_id: list.id } }));
-      if (!r) break;
-      written += r.written;
-      setLines(`${written} written · ${r.remaining} left`);
-      if (!r.remaining || !r.written) break;
-    }
-    const { toast } = await import('sonner');
-    toast.success(`AI wrote ${written} personal first lines. Use {{ai_line}} at the top of your first email.`);
-    setLines('');
-    refresh();
-  }
   const [scanning, setScanning] = useState('');
   async function scan() {
     let scanned = 0, skipped = 0;
@@ -104,8 +89,8 @@ function ListDetail({ list, onBack }: { list: List; onBack: () => void }) {
       const r = await run(() => scanWebsites({ data: { list_id: list.id } }));
       if (!r) break;
       scanned += r.scanned; skipped += r.skipped;
-      setScanning(`${scanned} scanned · ${r.remaining} left`);
-      refresh();
+      setScanning(`Scanning… ${r.remaining.toLocaleString()} left`);
+      refresh(); stats.refetch();
       if (!r.remaining || !r.scanned) break;
     }
     const { toast } = await import('sonner');
@@ -126,24 +111,75 @@ function ListDetail({ list, onBack }: { list: List; onBack: () => void }) {
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['workspace'] });
   const contacts = page.data?.pages.flatMap(p => p.rows) ?? [];
   const total = page.data?.pages[0]?.total ?? countOf(list);
+  const stats = useQuery({ queryKey: ['scan-stats', list.id], queryFn: () => scanStats({ data: { list_id: list.id } }), refetchInterval: 20000 });
+  const st = stats.data;
+  const wsData = useWorkspace();
+  type Camp = { name: string; state: string; created_at: string; campaign_lists?: { list_id: string }[]; campaign_steps?: { position: number; subject: string; body: string }[] };
+  const campaign = (wsData.campaigns as unknown as Camp[]).filter(c => c.state !== 'completed' && c.campaign_lists?.some(l => l.list_id === list.id)).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const first = campaign?.campaign_steps?.find(s => s.position === 0);
+  const template = first ?? DEFAULT_EMAIL;
   return <>
+    <style>{LIST_CSS}</style>
     <button className="text-link" onClick={onBack}><ArrowLeft size={14} />All lists</button>
-    <Heading eyebrow="LIST" title={list.name} text={`${countOf(list).toLocaleString()} contacts`} action={<div className="toolbar"><button className="button secondary" disabled={busy} onClick={verify}><ShieldCheck size={15} />{progress || 'Deep verify emails'}</button><button className="button secondary" disabled={busy} onClick={scan}><Search size={15} />{scanning || 'Scan websites'}</button><button className="button secondary" disabled={busy} onClick={aiLines}><Sparkles size={15} />{lines || 'AI first lines'}</button><button className="button secondary" onClick={() => setAdding(true)}><UserPlus size={15} />Add one</button><button className="button primary" onClick={() => setImporting(true)}><Upload size={15} />Add leads / emails</button></div>} />
-    <section className="panel">
-      <div className="content-panel" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <form onSubmit={e => { e.preventDefault(); setSearch(typed.trim()); }} style={{ display: 'flex', gap: 6, flex: 1, minWidth: 220 }}><input className="search-input" placeholder="Search email, store, name, website" value={typed} onChange={e => setTyped(e.target.value)} /><button className="button secondary">Search</button></form>
-        <select className="search-input" style={{ maxWidth: 170 }} value={status} onChange={e => setStatus(e.target.value)}><option value="">All statuses</option>{['active', 'replied', 'bounced', 'unsubscribed', 'invalid'].map(s => <option key={s}>{s}</option>)}</select>
+    <Heading eyebrow="LIST" title={list.name} text={`${countOf(list).toLocaleString()} stores`} action={<button className="button primary" onClick={() => setImporting(true)}><Upload size={15} />Add leads / emails</button>} />
+
+    <section className="panel scan-card">
+      <div className="scan-top">
+        <div>
+          <h2>Personal email for every store</h2>
+          <p>Scan reads each store’s website and writes an email about <b>their</b> products and what their site is missing. Dead, locked and empty stores are moved out automatically.</p>
+        </div>
+        <button className="button primary" disabled={busy || !!scanning || (st != null && st.pending === 0)} onClick={scan}><Search size={15} />{scanning || (st && st.pending === 0 && st.ready > 0 ? 'All scanned' : 'Scan websites')}</button>
       </div>
-      {page.isLoading ? <p className="pagination-note">Loading contacts…</p> : contacts.length === 0 ? <Empty icon={<UsersRound size={24} />} title={search || status ? 'No matching contacts' : 'No contacts here yet'} text={search || status ? 'Try a different search.' : 'Tap “Add leads / emails” to upload a leads CSV or paste a list of emails.'} /> : (
-        <div className="table-wrap"><table>
-          <thead><tr><th>Email</th><th>Store / company</th><th>Website</th><th>Name</th><th>Personal line (scan)</th><th>Check</th><th>Status</th><th /></tr></thead>
-          <tbody>{contacts.map(c => (
-            <tr key={c.id}>
-              <td>{c.email}</td><td>{c.company}</td><td>{c.website}</td><td>{[c.first_name, c.last_name].filter(Boolean).join(' ')}</td><td style={{ whiteSpace: 'normal', minWidth: 260 }}>{c.custom_fields?.['scan_line'] || c.custom_fields?.['ai_line'] || (c.custom_fields?.['scan_skip'] ? `Skipped: ${c.custom_fields['scan_skip']}` : '—')}{c.custom_fields?.['scan_facts'] && <small className="variable-help" style={{ display: 'block', marginTop: 4 }}>{c.custom_fields['scan_facts']}</small>}</td><td>{CHECK_LABEL[c.email_check ?? ''] ?? '—'}</td>
-              <td><select value={c.status} onChange={e => run(() => updateRecord({ data: { kind: 'contact', id: c.id, status: e.target.value as 'active' } })).then(refresh)}>{['active', 'replied', 'bounced', 'unsubscribed', 'invalid'].map(s => <option key={s}>{s}</option>)}</select></td>
-              <td><button className="icon-button" aria-label="Delete contact" onClick={() => run(() => deleteRecord({ data: { table: 'contacts', id: c.id } })).then(refresh)}><Trash2 size={14} /></button></td>
-            </tr>))}</tbody>
-        </table></div>
+      {st && <>
+        <div className="scan-bar"><i style={{ width: `${st.total ? Math.round(((st.total - st.pending) / st.total) * 100) : 0}%` }} /></div>
+        <div className="scan-stats">
+          <span><CheckCircle2 size={13} /> <b>{st.ready.toLocaleString()}</b> ready</span>
+          <span><Clock size={13} /> <b>{st.pending.toLocaleString()}</b> waiting for scan</span>
+          <span><Trash2 size={13} /> <b>{st.skipped.toLocaleString()}</b> skipped (moved to “{list.name} — skipped by scan”)</span>
+        </div>
+      </>}
+      <div className={`scan-campaign ${campaign ? '' : 'warn'}`}>
+        <Mail size={14} />
+        {campaign
+          ? <span>Campaign <b>{campaign.name}</b> uses this list. The email under each store below is <b>exactly what it will send</b> (your inbox signature is added at the end).</span>
+          : <span>No campaign uses this list yet. Create one and pick this list. The preview below uses the standard personal email.</span>}
+      </div>
+      <div className="scan-tools">
+        <button className="button secondary" disabled={busy} onClick={verify}><ShieldCheck size={15} />{progress || 'Deep verify emails'}</button>
+        <button className="button secondary" onClick={() => setAdding(true)}><UserPlus size={15} />Add one store</button>
+      </div>
+    </section>
+
+    <section className="panel">
+      <div className="content-panel list-filters">
+        <form onSubmit={e => { e.preventDefault(); setSearch(typed.trim()); }}><input className="search-input" placeholder="Search store, email or website" value={typed} onChange={e => setTyped(e.target.value)} /><button className="button secondary">Search</button></form>
+        <select className="search-input" value={status} onChange={e => setStatus(e.target.value)}><option value="">All statuses</option>{['active', 'replied', 'bounced', 'unsubscribed', 'invalid'].map(s => <option key={s}>{s}</option>)}</select>
+      </div>
+      {page.isLoading ? <p className="pagination-note">Loading stores…</p> : contacts.length === 0 ? <Empty icon={<UsersRound size={24} />} title={search || status ? 'No matching stores' : 'No stores here yet'} text={search || status ? 'Try a different search.' : 'Tap “Add leads / emails” to upload a leads CSV or paste a list of emails.'} /> : (
+        <div className="store-list">{contacts.map(c => {
+          const f = c.custom_fields ?? {};
+          const ready = !!f['scan_line'];
+          const fields = { ...f, email: c.email, first_name: c.first_name, last_name: c.last_name, company: c.company, website: c.website };
+          return (
+            <article className="store-card" key={c.id}>
+              <header>
+                <div className="store-name"><strong>{c.company || c.website || c.email}</strong><small>{c.website}{c.website && ' · '}{c.email}</small></div>
+                <span className={`pill ${ready ? 'ok' : f['scan_skip'] ? 'bad' : 'wait'}`}>{ready ? 'Ready' : f['scan_skip'] ? `Skipped: ${f['scan_skip']}` : 'Waiting for scan'}</span>
+                <select className="mini-select" value={c.status} onChange={e => run(() => updateRecord({ data: { kind: 'contact', id: c.id, status: e.target.value as 'active' } })).then(refresh)}>{['active', 'replied', 'bounced', 'unsubscribed', 'invalid'].map(s => <option key={s}>{s}</option>)}</select>
+                <button className="icon-button" aria-label="Delete store" onClick={() => run(() => deleteRecord({ data: { table: 'contacts', id: c.id } })).then(refresh)}><Trash2 size={14} /></button>
+              </header>
+              {ready ? (
+                <div className="mail-preview">
+                  <div className="mail-subject"><span>Subject</span>{personalize(template.subject, fields, () => 0)}</div>
+                  <div className="mail-body">{personalize(template.body, fields, () => 0)}</div>
+                </div>
+              ) : <p className="mail-wait">{f['scan_skip'] ? 'This store won’t be emailed.' : 'Tap “Scan websites” above. This store’s personal email appears here once its website is read.'}</p>}
+              {f['scan_facts'] && <div className="facts">{f['scan_facts'].split(' · ').map(x => { const m = /^(.+) (yes|no)$/.exec(x); const label = m ? ({ IG: 'Instagram', FB: 'Facebook', video: 'Product video', reviews: 'Reviews', blog: 'Blog' } as Record<string, string>)[m[1]!] ?? m[1] : x; return <span key={x} className={m ? (m[2] === 'yes' ? 'yes' : 'no') : ''}>{m ? `${m[2] === 'yes' ? '✓' : '✗'} ${label}` : x}</span>; })}</div>}
+              {CHECK_LABEL[c.email_check ?? ''] && <small className="variable-help">Email check: {CHECK_LABEL[c.email_check ?? '']}</small>}
+            </article>
+          );
+        })}</div>
       )}
       <p className="pagination-note">Showing {contacts.length.toLocaleString()} of {total.toLocaleString()}{page.hasNextPage && <> · <button className="text-link" disabled={page.isFetchingNextPage} onClick={() => page.fetchNextPage()}>{page.isFetchingNextPage ? 'Loading…' : 'Load 100 more'}</button></>}</p>
     </section>
@@ -172,6 +208,11 @@ function AddContact({ listId, onClose }: { listId: string; onClose: () => void }
   );
 }
 
+export const DEFAULT_EMAIL = {
+  subject: 'Quick idea for {{company|your store}}',
+  body: 'Hi there,\n\n{{scan_line}}\n\nI’d like to make a short sample video for your {{scan_item|products}} so you can see how it would look on your store. Want me to send it over?',
+};
+const LIST_CSS = `.scan-card{padding:20px;margin-bottom:18px}.scan-top{display:flex;gap:16px;align-items:flex-start;justify-content:space-between}.scan-top h2{font-size:15px}.scan-top p{font-size:11px;margin-top:6px;max-width:620px;line-height:1.7}.scan-bar{height:6px;background:var(--muted);border-radius:6px;overflow:hidden;margin:16px 0 10px}.scan-bar i{display:block;height:100%;background:var(--success);transition:width .4s}.scan-stats{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:11px;color:var(--muted-foreground)}.scan-stats span{display:inline-flex;align-items:center;gap:5px}.scan-stats b{color:var(--foreground)}.scan-campaign{display:flex;gap:8px;align-items:flex-start;margin-top:14px;padding:11px 12px;border-radius:8px;background:var(--success-soft);color:var(--foreground);font-size:11px;line-height:1.6}.scan-campaign svg{flex-shrink:0;margin-top:2px;color:var(--success)}.scan-campaign.warn{background:var(--warning-soft)}.scan-campaign.warn svg{color:var(--warning)}.scan-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.list-filters{display:flex;gap:8px;flex-wrap:wrap}.list-filters form{display:flex;gap:6px;flex:1;min-width:220px}.list-filters select{max-width:170px}.store-list{display:grid;gap:12px;padding:0 20px 8px}.store-card{border:1px solid var(--border);border-radius:10px;padding:14px 16px;background:var(--card)}.store-card header{display:flex;align-items:center;gap:8px}.store-name{flex:1;min-width:0}.store-name strong{display:block;font-size:13px}.store-name small{display:block;font-size:10px;color:var(--muted-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pill{font-size:10px;padding:4px 8px;border-radius:999px;white-space:nowrap}.pill.ok{background:var(--success-soft);color:var(--success)}.pill.wait{background:var(--muted);color:var(--muted-foreground)}.pill.bad{background:color-mix(in oklch,var(--destructive) 12%,transparent);color:var(--destructive)}.mini-select{font-size:10px;border:1px solid var(--border);border-radius:6px;padding:4px 6px;background:var(--card)}.mail-preview{margin-top:12px;border-radius:8px;background:var(--muted);padding:12px 14px}.mail-subject{font-size:12px;font-weight:600;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--border)}.mail-subject span{font-size:9px;font-weight:500;letter-spacing:.8px;text-transform:uppercase;color:var(--muted-foreground);margin-right:8px}.mail-body{white-space:pre-wrap;font-size:12px;line-height:1.7}.mail-wait{margin-top:10px;font-size:11px;color:var(--muted-foreground)}.facts{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}.facts span{font-size:9px;padding:3px 7px;border-radius:5px;background:var(--muted);color:var(--muted-foreground)}.facts span.no{background:var(--warning-soft);color:var(--warning)}.facts span.yes{background:var(--success-soft);color:var(--success)}@media(max-width:600px){.scan-top{flex-direction:column}.scan-top .button{width:100%}.store-list{padding:0 12px 8px}.store-card header{flex-wrap:wrap}.store-name{flex-basis:100%}.list-filters select{max-width:none}}`;
 const CHECK_LABEL: Record<string, string> = { valid: '✓ valid', role: '⚠ role address', catch_all: '⚠ catch-all domain', unknown: '⚠ unknown', bad_syntax: '✗ bad format', typo_domain: '✗ typo domain', disposable: '✗ disposable', placeholder: '✗ fake / placeholder', no_domain: '✗ domain doesn’t exist', no_mail_server: '✗ no mail server', parked_domain: '✗ domain for sale', store_closed: '✗ store closed', mailbox_not_found: '✗ mailbox doesn’t exist', bounced_before: '✗ bounced before' };
 const MAPPINGS: { value: Mapping; label: string }[] = [
   { value: 'email', label: 'Email(s) — finds every email in it' }, { value: 'company', label: 'Store / company name' }, { value: 'website', label: 'Website / store link' },
