@@ -61,8 +61,8 @@ export function itemNoun(products: ScanProduct[], fields: Record<string, string>
 
 /** Store's display name: their own name, or their domain when the name is a Shopify default / not in English letters. */
 export function storeName(company: string, host = '') {
-  const c = company.trim();
-  if (c && !/[\u4e00-\u9fff]/.test(c) && !/^(my store|store|shop|my shop|home|default)$/i.test(c)) return /^[a-z0-9]+$/.test(c) ? c[0]!.toUpperCase() + c.slice(1) : c;
+  const c = company.replace(/[™®©]/g, '').trim();
+  if (c && !/[\u4e00-\u9fff]/.test(c) && !/^(my store|store|shop|my shop|home|default)$/i.test(c)) return /^[a-z]/.test(c) ? c[0]!.toUpperCase() + c.slice(1) : c;
   const d = host.replace(/^www\./, '').split('.')[0] ?? '';
   return d ? d[0]!.toUpperCase() + d.slice(1) : 'your store';
 }

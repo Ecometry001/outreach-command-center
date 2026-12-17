@@ -31,6 +31,7 @@ describe('site scan', () => {
     expect(storeName('我的商店', 'www.orceris.com')).toBe('Orceris');
     expect(storeName('My Store', 'rumbelora.com')).toBe('Rumbelora');
     expect(storeName('oqvex')).toBe('Oqvex');
+    expect(storeName('zanqerulo™')).toBe('Zanqerulo');
     expect(itemNoun([{ title: 'x', handle: 'x', product_type: 'Pet Grooming' }])).toBe('pet grooming products');
     expect(shortTitle('Превърнете всяка стая в коледна')).toBe('');
     expect(analyzeStore({ company: 'Belagus', homeHtml: '<html lang="it">', products: [{ title: 'Offerta di Natale Speciale', handle: 'o' }] }).line).not.toContain('Offerta');
