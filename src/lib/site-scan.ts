@@ -11,7 +11,7 @@ export type ScanInput = {
 };
 export type ScanResult = {
   skip: '' | 'site down' | 'store locked' | 'no products' | 'no website';
-  product: string; item: string; gaps: string[]; line: string;
+  store: string; product: string; item: string; gaps: string[]; line: string;
   facts: { products: number; video: boolean; instagram: boolean; tiktok: boolean; facebook: boolean; youtube: boolean; reviews: boolean; whatsapp: boolean; blog: boolean };
 };
 
@@ -22,28 +22,48 @@ const pick = <T,>(list: T[], seed: string) => list[hash(seed) % list.length]!;
 const NOISE = /\b(20\d\d|new|hot|sale|best ?seller|free shipping|limited|upgraded?|premium|high quality|fashion|trendy|women'?s|men'?s|for (women|men|girls|boys)|unisex|1pc|1 pcs|pcs|set of \d+)\b/gi;
 
 /** "2026 New Women's Sterling Silver Moonstone Ring Adjustable Gift" → "Sterling Silver Moonstone Ring" */
-export function shortTitle(title: string) {
-  const clean = title.replace(/[\[(【].*?[\])】]/g, ' ').replace(/[|,–—:-].*$/, ' ').replace(NOISE, ' ').replace(/[^\p{L}\p{N}&' ]/gu, ' ').replace(/\s+/g, ' ').trim();
-  const words = clean.split(' ').filter(Boolean);
-  if (!words.length || /[\u4e00-\u9fff]/.test(clean)) return '';
-  const out = words.slice(0, 4);
-  while (out.length > 1 && /^(no|non|with|for|and|the|of|in|to|a|an|&|\d+[a-z]*)$/i.test(out.at(-1)!)) out.pop();
+const ADDON = /shipping|protection|insurance|processing|priorit|gift ?card|\btip\b|warranty|route|deposit|custom (order|link)|test product|sample|e-?gift|donation/i;
+const CONNECT = /^(no|non|with|for|and|the|of|in|to|a|an|&|or|by|on)$/i;
+
+/** "2026 New Women's Sterling Silver Moonstone Ring Adjustable Gift" → "Sterling Silver Moonstone Ring Adjustable" */
+export function shortTitle(title: string, company = '') {
+  if (ADDON.test(title) || /\d+\s*%|\boff\b/i.test(title)) return '';
+  const clean = title.replace(/[\[(【].*?[\])】]/g, ' ').replace(/[|,–—:/-].*$/, ' ').replace(NOISE, ' ').replace(/[^\p{L}\p{N}&' ]/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean || /[\u4e00-\u9fff]/.test(clean)) return '';
+  let words = clean.split(' ').filter(w => w && !/\d/.test(w));
+  const brand = company.toLowerCase().replace(/[^a-z0-9]/g, '');
+  while (words.length > 2 && (words[0]!.toLowerCase() === brand || (/^[A-Z]{3,}$/.test(words[0]!) && words[1] !== '&'))) words = words.slice(1);
+  const out = words.slice(0, 5);
+  while (out.length > 1 && CONNECT.test(out.at(-1)!)) out.pop();
+  while (out.length > 1 && CONNECT.test(out[0]!)) out.shift();
   const result = out.join(' ');
   const real = out.filter(w => /^\p{L}{2,}$/u.test(w.replace(/['&]/g, '')));
   return real.length >= 2 && result.length >= 6 ? result : '';
 }
 
+const NOT_A_NOUN = /^(hot|sale|sales|main|mains|new|default|all|other|others|health|kitchen|home|beauty|gift|gifts|product|products|best|top|trending|congruent|shop|store|collection|general|misc|featured|clearance|deal|deals|uncategorized|simple|physical|digital|variant|item|items|goods|accessory|daily|life|lifestyle|household|outdoor|electronic|electronics)$/i;
+const plural = (w: string) => /(wear|jewelry|jewellery|clothing|apparel|furniture|equipment|decor|care|bedding|lighting|skincare|footwear|luggage|hair)$/.test(w) ? w : /s$/.test(w) ? w : /(x|ch|sh)$/.test(w) ? `${w}es` : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`;
+
 /** A plural, lower-case noun for what they sell: "rings", "pet beds", "products". */
 export function itemNoun(products: ScanProduct[], fields: Record<string, string> = {}) {
-  const types = products.map(p => (p.product_type ?? '').trim()).filter(t => t && t.length < 30 && !/[\u4e00-\u9fff]/.test(t));
+  const ok = (t: string) => { const w = t.trim().toLowerCase().replace(/ & .*/, ''); const parts = w.split(/\s+/); return parts.length <= 2 && parts.every(p => /^[a-z]{3,}$/.test(p) && !NOT_A_NOUN.test(p)) ? w : ''; };
+  const types = products.map(p => ok(p.product_type ?? '')).filter(Boolean);
   const top = types.sort((a, b) => types.filter(t => t === b).length - types.filter(t => t === a).length)[0];
-  let cat = top;
+  let cat = top ?? '';
   if (!cat) {
-    try { const list = JSON.parse(fields['maincategories'] ?? '[]') as string[]; cat = list.at(-1)?.split('/').at(-1)?.trim() ?? ''; } catch { cat = ''; }
+    try { const list = JSON.parse(fields['maincategories'] ?? '[]') as string[]; cat = ok(list.at(-1)?.split('/').at(-1) ?? ''); } catch { cat = ''; }
   }
   if (!cat) return 'products';
-  const lower = cat.toLowerCase().replace(/ & .*/, '');
-  return /s$/.test(lower) || /(wear|jewelry|clothing|apparel|furniture|equipment|decor|care|bedding|lighting)$/.test(lower) ? lower : `${lower}s`;
+  const words = cat.split(' ');
+  return [...words.slice(0, -1), plural(words.at(-1)!)].join(' ');
+}
+
+/** Store's display name: their own name, or their domain when the name is a Shopify default / not in English letters. */
+export function storeName(company: string, host = '') {
+  const c = company.trim();
+  if (c && !/[\u4e00-\u9fff]/.test(c) && !/^(my store|store|shop|my shop|home|default)$/i.test(c)) return /^[a-z0-9]+$/.test(c) ? c[0]!.toUpperCase() + c.slice(1) : c;
+  const d = host.replace(/^www\./, '').split('.')[0] ?? '';
+  return d ? d[0]!.toUpperCase() + d.slice(1) : 'your store';
 }
 
 export function analyzeStore(input: ScanInput): ScanResult {
@@ -62,20 +82,20 @@ export function analyzeStore(input: ScanInput): ScanResult {
     whatsapp: has(home, /wa\.me\/|api\.whatsapp\.com|whatsapp/i),
     blog: has(home, /href="[^"]*\/blogs\/[^"]+"/i),
   };
-  const base = { product: '', item: 'products', gaps: [] as string[], line: '', facts };
+  const base = { store: storeName(input.company, (input.homeUrl ?? '').replace(/^https?:\/\//, '').replace(/\/.*$/, '')), product: '', item: 'products', gaps: [] as string[], line: '', facts };
   if (input.homeHtml === null) return { ...base, skip: 'site down' };
   if (/\/password\b/.test(input.homeUrl ?? '') || has(home, /template-password|password-page|id="password"[^>]*storefront|Opening soon|enter using password/i)) return { ...base, skip: 'store locked' };
   if (input.products !== null && products.length === 0) return { ...base, skip: 'no products' };
 
   const seed = input.company + (products[0]?.handle ?? '');
-  const product = products.map(p => shortTitle(p.title)).find(Boolean) ?? '';
+  const company = storeName(input.company, (input.homeUrl ?? '').replace(/^https?:\/\//, '').replace(/\/.*$/, ''));
+  const product = products.map(p => shortTitle(p.title, company)).find(Boolean) ?? '';
   const item = itemNoun(products, input.fields);
-  const company = input.company.trim() || 'your store';
 
   const gaps: string[] = [];
   if (!facts.video) gaps.push(`there's no video on your product pages`);
   if (!facts.instagram && !facts.tiktok) gaps.push(`I couldn't find an Instagram or TikTok linked anywhere on the site`);
-  else if (!facts.tiktok) gaps.push(`there's no TikTok linked, which is where most people find ${item} now`);
+  else if (!facts.tiktok) gaps.push(`there's no TikTok linked, which is where most people find ${item === 'products' ? 'products like yours' : item} now`);
   if (!facts.reviews) gaps.push(`there are no customer reviews showing yet`);
   if (products.length > 0 && products.length < 6) gaps.push(`only a few products are live so far`);
   if (!facts.blog) gaps.push(`there's no blog pulling in Google traffic`);
@@ -88,5 +108,5 @@ export function analyzeStore(input: ScanInput): ScanResult {
   const line = top.length === 0
     ? `${opener} ${good}, and I had a couple of ideas to get more buyers to your ${item}.`
     : `${opener} ${good}, but ${top.length === 2 ? `${top[0]}, and ${top[1]}` : top[0]}.`;
-  return { skip: '', product, item, gaps, line, facts };
+  return { skip: '', store: company, product, item, gaps, line, facts };
 }

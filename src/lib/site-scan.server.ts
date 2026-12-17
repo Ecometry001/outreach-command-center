@@ -49,6 +49,7 @@ function fieldsFor(fields: Record<string, string>, r: ReturnType<typeof analyzeS
       scan_at: new Date().toISOString(),
       scan_skip: r.skip,
       scan_line: r.line,
+      scan_store: r.store,
       scan_product: r.product,
       scan_item: r.item,
       scan_gaps: r.gaps.join(' | '),
