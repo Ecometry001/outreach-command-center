@@ -31,6 +31,34 @@ export const getMailbox = createServerFn({ method: 'POST' }).middleware([require
     };
   });
 
+export type ReplyItem = MailThread & { last_in: string; last_out: string | null; replied: boolean; ai_status: string | null };
+const ROBOT = /(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?@|@accounts\.google\.com|@google\.com$|@shopify\.com$|@shop\.tiktok\.com$)/i;
+
+/** Every real conversation where the other person wrote back, split into "needs your reply" and "already replied", newest first. */
+export const getReplyBoard = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
+  const db = untyped(context.supabase);
+  const [threads, leads] = await Promise.all([
+    db.from('mailbox_thread_index').select('inbox_id,thread_key,subject,counterpart,counterpart_name,snippet,last_at,last_in_at,messages,unread,has_reply,has_bounce,has_auto,bounced_email').eq('has_reply', true).not('last_in_at', 'is', null).order('last_in_at', { ascending: false }).limit(1500),
+    db.from('mailbox_leads').select('inbox_id,thread_key,ai_status,last_inbound_at,last_outbound_at').limit(5000),
+  ]);
+  if (threads.error) throw new Error(threads.error.message);
+  type T = MailThread & { last_in_at: string };
+  type L = { inbox_id: string; thread_key: string; ai_status: string | null; last_inbound_at: string | null; last_outbound_at: string | null };
+  const leadBy = new Map(((leads.data ?? []) as L[]).map(l => [l.inbox_id + '|' + l.thread_key, l]));
+  const t = (v?: string | null) => (v ? new Date(v).getTime() : 0);
+  const items: ReplyItem[] = [];
+  for (const row of (threads.data ?? []) as T[]) {
+    const lead = leadBy.get(row.inbox_id + '|' + row.thread_key);
+    if (ROBOT.test(row.counterpart ?? '') || lead?.ai_status === 'ignore') continue;
+    const lastIn = Math.max(t(row.last_in_at), t(lead?.last_inbound_at));
+    const outFromThread = t(row.last_at) > t(row.last_in_at) + 1000 ? t(row.last_at) : 0;
+    const lastOut = Math.max(outFromThread, t(lead?.last_outbound_at));
+    items.push({ ...row, last_in: new Date(lastIn).toISOString(), last_out: lastOut ? new Date(lastOut).toISOString() : null, replied: lastOut > lastIn, ai_status: lead?.ai_status ?? null });
+  }
+  items.sort((a, b) => t(b.last_in) - t(a.last_in));
+  return { items };
+});
+
 export const getConversation = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .inputValidator(d => z.object({ inbox_id: z.string().uuid(), thread_key: z.string().min(1).max(500) }).parse(d))
   .handler(async ({ data, context }) => {

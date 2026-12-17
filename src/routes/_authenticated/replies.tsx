@@ -8,6 +8,7 @@ import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { useWorkspace, useAction, Heading, Empty, when } from '@/features/outreach/ui';
 import { getThread, replyToEmail, updateRecord, runEngineNow } from '@/lib/outreach.functions';
+import { getReplyBoard } from '@/lib/mailbox.functions';
 
 export const Route = createFileRoute('/_authenticated/replies')({
   head: () => pageHead('Replies'),
@@ -25,8 +26,12 @@ function Page() {
   const { run, busy } = useAction();
   const [filter, setFilter] = useState<string>('all');
   const [selected, setSelected] = useState<string | null>(null);
-  const rank = (r: R) => ['interested', 'question'].includes(r.ai_category ?? '') ? 0 : 1;
-  const replies = data.replies.filter(r => filter === 'all' || (filter === 'unread' ? r.unread : filter.startsWith('ai:') ? (r as R).ai_category === filter.slice(3) : r.label === filter)).sort((a, b) => rank(a as R) - rank(b as R));
+  const board = useQuery({ queryKey: ['reply-board'], queryFn: () => getReplyBoard(), refetchInterval: 60000 });
+  const lastOut = new Map<string, number>();
+  for (const t of board.data?.items ?? []) { const k = t.inbox_id + '|' + t.counterpart.toLowerCase(); const v = t.last_out ? new Date(t.last_out).getTime() : 0; if (v > (lastOut.get(k) ?? 0)) lastOut.set(k, v); }
+  const answered = (r: { inbox_id: string; from_email: string; received_at: string }) => (lastOut.get(r.inbox_id + '|' + r.from_email.toLowerCase()) ?? 0) > new Date(r.received_at).getTime();
+  const replies = data.replies.filter(r => filter === 'all' || (filter === 'unread' ? r.unread : filter.startsWith('ai:') ? (r as R).ai_category === filter.slice(3) : r.label === filter)).sort((a, b) => (Number(answered(a)) - Number(answered(b))) || (new Date(b.received_at).getTime() - new Date(a.received_at).getTime()));
+  const firstDone = replies.findIndex(answered);
   const inboxEmail = (id: string) => data.inboxes.find(i => i.id === id)?.email ?? '';
 
   return (
@@ -37,14 +42,16 @@ function Page() {
       <section className="panel">
         {replies.length === 0 ? <Empty icon={<MessagesSquare size={24} />} title="No replies yet" text="When someone answers one of your campaign emails, it shows up here." /> : (
           <div className="reply-layout">
-            <div className="reply-list">{replies.map(r => (
-              <button key={r.id} className={selected === r.id ? 'selected' : ''} onClick={() => setSelected(r.id)}>
+            <div className="reply-list">{replies.map((r, i) => (<div key={r.id}>
+              {i === 0 && firstDone !== 0 && <p style={{ padding: '10px 14px', fontWeight: 600, color: 'var(--destructive)' }}>🔴 Needs your reply</p>}
+              {i === firstDone && <p style={{ padding: '10px 14px', fontWeight: 600, color: 'var(--success)' }}>✅ Already replied</p>}
+              <button className={selected === r.id ? 'selected' : ''} onClick={() => setSelected(r.id)}>
                 <strong>{r.unread && '● '}{r.from_email}</strong>
                 {(r as R).ai_category && <span className="subtle-chip">{AI[(r as R).ai_category!] ?? (r as R).ai_category}</span>}
                 <p>{r.subject}</p>
                 <p>{(r as R).ai_summary || r.body.slice(0, 90)}</p>
-                <small className="variable-help">{when(r.received_at)} · to {inboxEmail(r.inbox_id)}{r.label ? ` · ${r.label}` : ''}</small>
-              </button>))}
+                <small className="variable-help">{when(r.received_at)} · to {inboxEmail(r.inbox_id)}{r.label ? ` · ${r.label}` : ''}{answered(r) ? ' · ✅ you replied' : ''}</small>
+              </button></div>))}
             </div>
             {selected ? <ThreadView key={selected} id={selected} /> : <div className="reply-thread"><Empty icon={<MessagesSquare size={24} />} title="Pick a conversation" text="Open a reply to read the whole thread and answer it." /></div>}
           </div>

@@ -7,7 +7,7 @@ import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { settingsOptions } from '@/features/outreach/growth-data';
 import { useWorkspace, useAction, Heading, Empty, when } from '@/features/outreach/ui';
 import { Followups } from '@/features/outreach/followups';
-import { getMailbox, getConversation, replyConversation, syncMailboxNow, setHistoryLimit, cleanBouncesNow, setAutoClean, type MailThread, type MailSync, type MailKind } from '@/lib/mailbox.functions';
+import { getMailbox, getReplyBoard, type ReplyItem, getConversation, replyConversation, syncMailboxNow, setHistoryLimit, cleanBouncesNow, setAutoClean, type MailThread, type MailSync, type MailKind } from '@/lib/mailbox.functions';
 
 export const Route = createFileRoute('/_authenticated/mailbox')({
   head: () => pageHead('Mailbox'),
@@ -20,7 +20,7 @@ const KINDS: { kind: MailKind; label: string; count?: 'replies' | 'bounces' | 'd
   { kind: 'all', label: 'All' }, { kind: 'replies', label: '💬 Real replies', count: 'replies' }, { kind: 'waiting', label: '⏳ No reply yet' },
   { kind: 'bounces', label: '⛔ Bounced', count: 'bounces' }, { kind: 'delays', label: '🕓 Delayed', count: 'delays' }, { kind: 'auto', label: '🤖 Auto-replies', count: 'auto' },
 ];
-const css = `.mailbox-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}.mailbox-filters .search-input{max-width:260px}.mailbox-filters select.search-input{max-width:230px}.sync-strip{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}.sync-strip span{font-size:10px;background:var(--muted);border-radius:6px;padding:7px 9px;color:var(--muted-foreground)}.sync-strip b{color:var(--foreground);font-weight:550}.mail-row-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.mail-row-top small{flex-shrink:0;font-size:10px;color:var(--muted-foreground)}.mail-count{font-size:9px;background:var(--muted);border-radius:4px;padding:1px 5px;margin-left:5px;color:var(--muted-foreground)}.mail-back{display:none}.kind-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.kind-chips button{font-size:11px;padding:6px 10px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--muted-foreground)}.kind-chips button.on{border-color:var(--primary);color:var(--primary);background:var(--primary-soft)}.mail-badge{display:inline-block;font-size:9px;border-radius:4px;padding:1px 6px;margin-left:6px;vertical-align:middle}.mail-badge.bounce{background:color-mix(in oklch,var(--destructive) 14%,transparent);color:var(--destructive)}.mail-badge.delay{background:var(--warning-soft);color:var(--warning)}.mail-badge.auto{background:var(--muted);color:var(--muted-foreground)}.mail-badge.reply{background:var(--success-soft);color:var(--success)}.bounce-note{font-size:11px;padding:10px 12px;border-radius:7px;margin-bottom:8px;background:color-mix(in oklch,var(--destructive) 10%,transparent);color:var(--destructive)}.bounce-note.delay{background:var(--warning-soft);color:var(--warning)}.mail-tabs{display:flex;gap:6px;margin-bottom:14px}.mail-tabs button{font-size:12px;padding:8px 14px;border-radius:7px;border:1px solid var(--border);background:var(--card);color:var(--muted-foreground)}.mail-tabs button.on{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}@media(max-width:600px){.mailbox.has-selection .reply-list{display:none}.mailbox:not(.has-selection) .reply-thread{display:none}.mailbox .reply-list{max-height:none}.mail-back{display:inline-flex;margin-bottom:12px}}`;
+const css = `.mailbox-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}.mailbox-filters .search-input{max-width:260px}.mailbox-filters select.search-input{max-width:230px}.sync-strip{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}.sync-strip span{font-size:10px;background:var(--muted);border-radius:6px;padding:7px 9px;color:var(--muted-foreground)}.sync-strip b{color:var(--foreground);font-weight:550}.mail-row-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.mail-row-top small{flex-shrink:0;font-size:10px;color:var(--muted-foreground)}.mail-count{font-size:9px;background:var(--muted);border-radius:4px;padding:1px 5px;margin-left:5px;color:var(--muted-foreground)}.mail-back{display:none}.kind-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.kind-chips button{font-size:11px;padding:6px 10px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--muted-foreground)}.kind-chips button.on{border-color:var(--primary);color:var(--primary);background:var(--primary-soft)}.mail-badge{display:inline-block;font-size:9px;border-radius:4px;padding:1px 6px;margin-left:6px;vertical-align:middle}.mail-badge.bounce{background:color-mix(in oklch,var(--destructive) 14%,transparent);color:var(--destructive)}.mail-badge.delay{background:var(--warning-soft);color:var(--warning)}.mail-badge.auto{background:var(--muted);color:var(--muted-foreground)}.mail-badge.reply{background:var(--success-soft);color:var(--success)}.bounce-note{font-size:11px;padding:10px 12px;border-radius:7px;margin-bottom:8px;background:color-mix(in oklch,var(--destructive) 10%,transparent);color:var(--destructive)}.bounce-note.delay{background:var(--warning-soft);color:var(--warning)}.board-head{display:flex;align-items:center;gap:8px;padding:12px 14px;font-size:13px;font-weight:600;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--card);z-index:1}.board-head.todo{color:var(--destructive)}.board-head.done{color:var(--success)}.board-head small{font-weight:400;color:var(--muted-foreground)}.reply-list button.todo-row{border-left:3px solid var(--destructive)}.reply-list button.done-row{opacity:.72}.mail-badge.new{background:color-mix(in oklch,var(--destructive) 14%,transparent);color:var(--destructive)}.mail-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}.mail-tabs button{font-size:12px;padding:8px 14px;border-radius:7px;border:1px solid var(--border);background:var(--card);color:var(--muted-foreground)}.mail-tabs button.on{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}@media(max-width:600px){.mailbox.has-selection .reply-list{display:none}.mailbox:not(.has-selection) .reply-thread{display:none}.mailbox .reply-list{max-height:none}.mail-back{display:inline-flex;margin-bottom:12px}}`;
 
 function Page() {
   const data = useWorkspace();
@@ -31,7 +31,7 @@ function Page() {
   const [typed, setTyped] = useState('');
   const [unread, setUnread] = useState(false);
   const [selected, setSelected] = useState<MailThread | null>(null);
-  const [view, setView] = useState<'mail' | 'followups'>('mail');
+  const [view, setView] = useState<'replies' | 'mail' | 'followups'>('replies');
   const [kind, setKind] = useState<MailKind>('all');
 
   const list = useInfiniteQuery({
@@ -74,11 +74,12 @@ function Page() {
       <SyncStatus sync={sync} inboxes={data.inboxes} limit={historyLimit} />
 
       <div className="mail-tabs">
+        <button className={view === 'replies' ? 'on' : ''} onClick={() => setView('replies')}>📥 Buyer replies</button>
         <button className={view === 'mail' ? 'on' : ''} onClick={() => setView('mail')}>All mail</button>
         <button className={view === 'followups' ? 'on' : ''} onClick={() => setView('followups')}>🔥 Follow-ups</button>
       </div>
 
-      {view === 'followups' ? <Followups inboxEmail={inboxEmail} onOpen={t => { setInbox(null); setSearch(''); setTyped(''); setUnread(false); setKind('all'); setSelected(t); setView('mail'); }} /> : <>
+      {view === 'replies' ? <ReplyBoard inboxEmail={inboxEmail} /> : view === 'followups' ? <Followups inboxEmail={inboxEmail} onOpen={t => { setInbox(null); setSearch(''); setTyped(''); setUnread(false); setKind('all'); setSelected(t); setView('mail'); }} /> : <>
       <div className="mailbox-filters">
         <select className="search-input" value={inbox ?? ''} onChange={e => { setInbox(e.target.value || null); setSelected(null); }}>
           <option value="">All inboxes</option>
@@ -149,9 +150,52 @@ function SyncStatus({ sync, inboxes, limit }: { sync: MailSync[]; inboxes: { id:
   );
 }
 
+function ReplyBoard({ inboxEmail }: { inboxEmail: (id: string) => string }) {
+  const queryClient = useQueryClient();
+  const board = useQuery({ queryKey: ['reply-board'], queryFn: () => getReplyBoard(), refetchInterval: 60000 });
+  const [selected, setSelected] = useState<ReplyItem | null>(null);
+  const [justReplied, setJustReplied] = useState<Set<string>>(new Set());
+  const [showDone, setShowDone] = useState(true);
+  const key = (t: ReplyItem) => t.inbox_id + '|' + t.thread_key;
+  const items = (board.data?.items ?? []).map(t => (justReplied.has(key(t)) ? { ...t, replied: true } : t));
+  const todo = items.filter(t => !t.replied);
+  const done = items.filter(t => t.replied);
+  const isNew = (t: ReplyItem) => Date.now() - new Date(t.last_in).getTime() < 24 * 3600 * 1000;
+  const row = (t: ReplyItem, open: boolean) => (
+    <button key={key(t)} className={`${open ? 'todo-row' : 'done-row'} ${selected && key(selected) === key(t) ? 'selected' : ''}`} onClick={() => setSelected(t)}>
+      <div className="mail-row-top"><strong>{t.unread > 0 && '● '}{t.counterpart_name || t.counterpart}{t.messages > 1 && <span className="mail-count">{t.messages}</span>}{open && isNew(t) && <span className="mail-badge new">NEW</span>}{!open && <span className="mail-badge reply">you replied</span>}</strong><small>{when(t.last_in)}</small></div>
+      <p style={{ fontWeight: open ? 600 : 400 }}>{t.subject || '(no subject)'}</p>
+      <p className="variable-help" style={{ margin: '4px 0 0' }}>{t.snippet}</p>
+      <small className="variable-help">{t.counterpart} · in {inboxEmail(t.inbox_id)}</small>
+    </button>
+  );
+  return (
+    <section className="panel">
+      {board.isLoading ? <p className="pagination-note">Loading replies…</p>
+        : board.error ? <p className="error-note" style={{ padding: 20 }}>{(board.error as Error).message}</p>
+        : !items.length ? <Empty icon={<InboxIcon size={24} />} title="No buyer replies yet" text="When a store owner answers one of your emails, it shows up here at the top." />
+        : (
+          <div className={`reply-layout mailbox ${selected ? 'has-selection' : ''}`}>
+            <div className="reply-list">
+              <div className="board-head todo">🔴 Needs your reply ({todo.length}) <small>newest first</small></div>
+              {todo.length ? todo.map(t => row(t, true)) : <p className="variable-help" style={{ padding: 14 }}>🎉 You’ve answered everyone.</p>}
+              <div className="board-head done" style={{ cursor: 'pointer' }} onClick={() => setShowDone(v => !v)}>✅ Already replied ({done.length}) <small>{showDone ? 'tap to hide' : 'tap to show'}</small></div>
+              {showDone && done.slice(0, 300).map(t => row(t, false))}
+            </div>
+            {selected
+              ? <Conversation key={key(selected)} thread={selected} inboxEmail={inboxEmail(selected.inbox_id)} onBack={() => setSelected(null)}
+                  onChange={() => { queryClient.invalidateQueries({ queryKey: ['mailbox'] }); }}
+                  onSent={() => { setJustReplied(s => new Set(s).add(key(selected))); setTimeout(() => queryClient.invalidateQueries({ queryKey: ['reply-board'] }), 1500); }} />
+              : <div className="reply-thread"><Empty icon={<Mail size={24} />} title="Pick a buyer" text="Red = still waiting for your answer. Once you reply, it moves down to “Already replied”." /></div>}
+          </div>
+        )}
+    </section>
+  );
+}
+
 type Msg = Awaited<ReturnType<typeof getConversation>>[number];
 
-function Conversation({ thread, inboxEmail, onBack, onChange }: { thread: MailThread; inboxEmail: string; onBack: () => void; onChange: () => void }) {
+function Conversation({ thread, inboxEmail, onBack, onChange, onSent }: { thread: MailThread; inboxEmail: string; onBack: () => void; onChange: () => void; onSent?: () => void }) {
   const { run, busy } = useAction();
   const [messages, setMessages] = useState<Msg[] | null>(null);
   const [failed, setFailed] = useState('');
@@ -180,7 +224,7 @@ function Conversation({ thread, inboxEmail, onBack, onChange }: { thread: MailTh
         </div>
       ))}
       {last && (
-        <form onSubmit={async e => { e.preventDefault(); const ok = await run(() => replyConversation({ data: { inbox_id: thread.inbox_id, thread_key: thread.thread_key, body } }), 'Reply sent'); if (ok) { setBody(''); load(); onChange(); } }}>
+        <form onSubmit={async e => { e.preventDefault(); const ok = await run(() => replyConversation({ data: { inbox_id: thread.inbox_id, thread_key: thread.thread_key, body } }), 'Reply sent'); if (ok) { setBody(''); load(); onChange(); onSent?.(); } }}>
           {templates.length > 0 && <select className="search-input" style={{ maxWidth: 220, marginBottom: 8 }} value="" onChange={e => { const t = templates.find(x => x.id === e.target.value); if (t) setBody(b => (b ? `${b}\n\n` : '') + t.body); }}><option value="">Insert template…</option>{templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>}
           <label className="form-field">Reply to {to}<textarea required rows={6} value={body} onChange={e => setBody(e.target.value)} placeholder="Write your reply…" /></label>
           <button className="button primary" disabled={busy || !body.trim()}><Send size={14} />{busy ? 'Sending…' : 'Send reply'}</button>
