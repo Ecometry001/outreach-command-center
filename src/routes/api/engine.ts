@@ -28,6 +28,10 @@ export const Route = createFileRoute('/api/engine')({
           const { sendQueuedDrafts } = await import('@/lib/send-queue.server');
           return Response.json({ drafts: await sendQueuedDrafts(40000).catch((e: unknown) => [`draft sending error: ${e instanceof Error ? e.message : e}`]) });
         }
+        if (task === 'scan') {
+          const { scanSites, scanAdmin } = await import('@/lib/site-scan.server');
+          return Response.json({ scan: await scanSites(scanAdmin, { budgetMs: 38000, batch: 12 }).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })) });
+        }
         if (task === 'leads') {
           const { runLeadFollowups } = await import('@/lib/followups.server');
           return Response.json({ leads: await runLeadFollowups(40000).catch((e: unknown) => [`follow-up error: ${e instanceof Error ? e.message : e}`]) });

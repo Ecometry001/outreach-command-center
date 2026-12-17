@@ -1,8 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { UsersRound, Plus, Upload, Trash2, UserPlus, ArrowLeft, ShieldCheck, Sparkles, FileSpreadsheet, ClipboardList } from 'lucide-react';
+import { UsersRound, Plus, Upload, Trash2, UserPlus, ArrowLeft, ShieldCheck, Sparkles, FileSpreadsheet, ClipboardList, Search } from 'lucide-react';
 import { writeFirstLines } from '@/lib/growth.functions';
+import { scanWebsites } from '@/lib/scan.functions';
 import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { useWorkspace, useAction, Modal, Heading, Empty } from '@/features/outreach/ui';
@@ -96,6 +97,22 @@ function ListDetail({ list, onBack }: { list: List; onBack: () => void }) {
     setLines('');
     refresh();
   }
+  const [scanning, setScanning] = useState('');
+  async function scan() {
+    let scanned = 0, skipped = 0;
+    for (let round = 0; round < 400; round++) {
+      const r = await run(() => scanWebsites({ data: { list_id: list.id } }));
+      if (!r) break;
+      scanned += r.scanned; skipped += r.skipped;
+      setScanning(`${scanned} scanned · ${r.remaining} left`);
+      refresh();
+      if (!r.remaining || !r.scanned) break;
+    }
+    const { toast } = await import('sonner');
+    toast.success(`Scanned ${scanned} stores. ${skipped} were moved to a “skipped by scan” list (site down, locked or no products). Use {{scan_line}} in your first email.`);
+    setScanning('');
+    refresh();
+  }
   const [adding, setAdding] = useState(false);
   const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
@@ -111,7 +128,7 @@ function ListDetail({ list, onBack }: { list: List; onBack: () => void }) {
   const total = page.data?.pages[0]?.total ?? countOf(list);
   return <>
     <button className="text-link" onClick={onBack}><ArrowLeft size={14} />All lists</button>
-    <Heading eyebrow="LIST" title={list.name} text={`${countOf(list).toLocaleString()} contacts`} action={<div className="toolbar"><button className="button secondary" disabled={busy} onClick={verify}><ShieldCheck size={15} />{progress || 'Deep verify emails'}</button><button className="button secondary" disabled={busy} onClick={aiLines}><Sparkles size={15} />{lines || 'AI first lines'}</button><button className="button secondary" onClick={() => setAdding(true)}><UserPlus size={15} />Add one</button><button className="button primary" onClick={() => setImporting(true)}><Upload size={15} />Add leads / emails</button></div>} />
+    <Heading eyebrow="LIST" title={list.name} text={`${countOf(list).toLocaleString()} contacts`} action={<div className="toolbar"><button className="button secondary" disabled={busy} onClick={verify}><ShieldCheck size={15} />{progress || 'Deep verify emails'}</button><button className="button secondary" disabled={busy} onClick={scan}><Search size={15} />{scanning || 'Scan websites'}</button><button className="button secondary" disabled={busy} onClick={aiLines}><Sparkles size={15} />{lines || 'AI first lines'}</button><button className="button secondary" onClick={() => setAdding(true)}><UserPlus size={15} />Add one</button><button className="button primary" onClick={() => setImporting(true)}><Upload size={15} />Add leads / emails</button></div>} />
     <section className="panel">
       <div className="content-panel" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <form onSubmit={e => { e.preventDefault(); setSearch(typed.trim()); }} style={{ display: 'flex', gap: 6, flex: 1, minWidth: 220 }}><input className="search-input" placeholder="Search email, store, name, website" value={typed} onChange={e => setTyped(e.target.value)} /><button className="button secondary">Search</button></form>
@@ -119,10 +136,10 @@ function ListDetail({ list, onBack }: { list: List; onBack: () => void }) {
       </div>
       {page.isLoading ? <p className="pagination-note">Loading contacts…</p> : contacts.length === 0 ? <Empty icon={<UsersRound size={24} />} title={search || status ? 'No matching contacts' : 'No contacts here yet'} text={search || status ? 'Try a different search.' : 'Tap “Add leads / emails” to upload a leads CSV or paste a list of emails.'} /> : (
         <div className="table-wrap"><table>
-          <thead><tr><th>Email</th><th>Store / company</th><th>Website</th><th>Name</th><th>AI first line</th><th>Check</th><th>Status</th><th /></tr></thead>
+          <thead><tr><th>Email</th><th>Store / company</th><th>Website</th><th>Name</th><th>Personal line (scan)</th><th>Check</th><th>Status</th><th /></tr></thead>
           <tbody>{contacts.map(c => (
             <tr key={c.id}>
-              <td>{c.email}</td><td>{c.company}</td><td>{c.website}</td><td>{[c.first_name, c.last_name].filter(Boolean).join(' ')}</td><td style={{ whiteSpace: 'normal', minWidth: 220 }}>{c.custom_fields?.['ai_line'] ?? '—'}</td><td>{CHECK_LABEL[c.email_check ?? ''] ?? '—'}</td>
+              <td>{c.email}</td><td>{c.company}</td><td>{c.website}</td><td>{[c.first_name, c.last_name].filter(Boolean).join(' ')}</td><td style={{ whiteSpace: 'normal', minWidth: 260 }}>{c.custom_fields?.['scan_line'] || c.custom_fields?.['ai_line'] || (c.custom_fields?.['scan_skip'] ? `Skipped: ${c.custom_fields['scan_skip']}` : '—')}{c.custom_fields?.['scan_facts'] && <small className="variable-help" style={{ display: 'block', marginTop: 4 }}>{c.custom_fields['scan_facts']}</small>}</td><td>{CHECK_LABEL[c.email_check ?? ''] ?? '—'}</td>
               <td><select value={c.status} onChange={e => run(() => updateRecord({ data: { kind: 'contact', id: c.id, status: e.target.value as 'active' } })).then(refresh)}>{['active', 'replied', 'bounced', 'unsubscribed', 'invalid'].map(s => <option key={s}>{s}</option>)}</select></td>
               <td><button className="icon-button" aria-label="Delete contact" onClick={() => run(() => deleteRecord({ data: { table: 'contacts', id: c.id } })).then(refresh)}><Trash2 size={14} /></button></td>
             </tr>))}</tbody>
