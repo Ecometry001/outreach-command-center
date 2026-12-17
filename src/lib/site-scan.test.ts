@@ -7,6 +7,8 @@ describe('site scan', () => {
   it('shortens noisy product titles', () => {
     expect(shortTitle(products[0]!.title)).toBe('Sterling Silver Moonstone Ring Adjustable');
     expect(shortTitle('Prioritize processing')).toBe('');
+    expect(shortTitle('Time Deal')).toBe('');
+    expect(shortTitle('Round Open-Toe Summer Sandals for Beach')).toBe('Round Open Toe Summer Sandals');
     expect(shortTitle('50% Off Peach Serum')).toBe('');
     expect(shortTitle('LOVILDS Rosemary & Rice Water Shampoo')).toBe('Rosemary & Rice Water Shampoo');
     expect(shortTitle('【Hot Sale】 Pet Bed - Large')).toBe('Pet Bed');

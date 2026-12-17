@@ -19,7 +19,7 @@ const has = (html: string, re: RegExp) => re.test(html);
 const hash = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 const pick = <T,>(list: T[], seed: string) => list[hash(seed) % list.length]!;
 
-const NOISE = /\b(20\d\d|new|hot|sale|best ?seller|free shipping|limited|upgraded?|premium|high quality|fashion|trendy|women'?s|men'?s|for (women|men|girls|boys)|unisex|1pc|1 pcs|pcs|set of \d+)\b/gi;
+const NOISE = /\b(20\d\d|new|hot|sale|christmas|xmas|black friday|exclusive|price|deal|deals|offer|time limited|gift ideas?|best ?seller|free shipping|limited|upgraded?|premium|high quality|fashion|trendy|women'?s|men'?s|for (women|men|girls|boys)|unisex|1pc|1 pcs|pcs|set of \d+)\b/gi;
 
 /** "2026 New Women's Sterling Silver Moonstone Ring Adjustable Gift" → "Sterling Silver Moonstone Ring" */
 const ADDON = /shipping|protection|insurance|processing|priorit|gift ?card|\btip\b|warranty|route|deposit|custom (order|link)|test product|sample|e-?gift|donation/i;
@@ -28,7 +28,7 @@ const CONNECT = /^(no|non|with|for|and|the|of|in|to|a|an|&|or|by|on)$/i;
 /** "2026 New Women's Sterling Silver Moonstone Ring Adjustable Gift" → "Sterling Silver Moonstone Ring Adjustable" */
 export function shortTitle(title: string, company = '') {
   if (ADDON.test(title) || /\d+\s*%|\boff\b/i.test(title)) return '';
-  const clean = title.replace(/[\[(【].*?[\])】]/g, ' ').replace(/[|,–—:/-].*$/, ' ').replace(NOISE, ' ').replace(/[^\p{L}\p{N}&' ]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const clean = title.replace(/[\[(【].*?[\])】]/g, ' ').replace(/\s[-–—|:/]\s.*$|[|,–—:/].*$/, ' ').replace(/-/g, ' ').replace(NOISE, ' ').replace(/[^\p{L}\p{N}&' ]/gu, ' ').replace(/\s+/g, ' ').trim();
   if (!clean || /[^\p{Script=Latin}\p{N}&' ]/u.test(clean)) return '';
   let words = clean.split(' ').filter(w => w && !/\d/.test(w));
   const brand = company.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -38,7 +38,8 @@ export function shortTitle(title: string, company = '') {
   while (out.length > 1 && CONNECT.test(out[0]!)) out.shift();
   const result = out.join(' ');
   const real = out.filter(w => /^\p{L}{2,}$/u.test(w.replace(/['&]/g, '')));
-  return real.length >= 2 && result.length >= 6 ? result : '';
+  const cut = words.length > out.length;
+  return real.length >= (cut ? 3 : 2) && result.length >= 6 ? result : '';
 }
 
 const NOT_A_NOUN = /^(hot|sale|sales|main|mains|new|default|all|other|others|health|kitchen|home|beauty|gift|gifts|product|products|best|top|trending|congruent|shop|store|collection|general|misc|featured|clearance|deal|deals|uncategorized|simple|physical|digital|variant|item|items|goods|accessory|daily|life|lifestyle|household|outdoor|electronic|electronics)$/i;
