@@ -29,7 +29,7 @@ const CONNECT = /^(no|non|with|for|and|the|of|in|to|a|an|&|or|by|on)$/i;
 export function shortTitle(title: string, company = '') {
   if (ADDON.test(title) || /\d+\s*%|\boff\b/i.test(title)) return '';
   const clean = title.replace(/[\[(【].*?[\])】]/g, ' ').replace(/[|,–—:/-].*$/, ' ').replace(NOISE, ' ').replace(/[^\p{L}\p{N}&' ]/gu, ' ').replace(/\s+/g, ' ').trim();
-  if (!clean || /[\u4e00-\u9fff]/.test(clean)) return '';
+  if (!clean || /[^\p{Script=Latin}\p{N}&' ]/u.test(clean)) return '';
   let words = clean.split(' ').filter(w => w && !/\d/.test(w));
   const brand = company.toLowerCase().replace(/[^a-z0-9]/g, '');
   while (words.length > 2 && (words[0]!.toLowerCase() === brand || (/^[A-Z]{3,}$/.test(words[0]!) && words[1] !== '&'))) words = words.slice(1);
@@ -42,7 +42,7 @@ export function shortTitle(title: string, company = '') {
 }
 
 const NOT_A_NOUN = /^(hot|sale|sales|main|mains|new|default|all|other|others|health|kitchen|home|beauty|gift|gifts|product|products|best|top|trending|congruent|shop|store|collection|general|misc|featured|clearance|deal|deals|uncategorized|simple|physical|digital|variant|item|items|goods|accessory|daily|life|lifestyle|household|outdoor|electronic|electronics)$/i;
-const plural = (w: string) => /(wear|jewelry|jewellery|clothing|apparel|furniture|equipment|decor|care|bedding|lighting|skincare|footwear|luggage|hair)$/.test(w) ? w : /s$/.test(w) ? w : /(x|ch|sh)$/.test(w) ? `${w}es` : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`;
+const plural = (w: string) => /(wear|jewelry|jewellery|clothing|apparel|furniture|equipment|decor|care|bedding|lighting|skincare|footwear|luggage|hair)$/.test(w) ? w : /[a-z]{4,}ing$/.test(w) && !/(ring|wing|string|sling)$/.test(w) ? `${w} products` : /s$/.test(w) ? w : /(x|ch|sh)$/.test(w) ? `${w}es` : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`;
 
 /** A plural, lower-case noun for what they sell: "rings", "pet beds", "products". */
 export function itemNoun(products: ScanProduct[], fields: Record<string, string> = {}) {
@@ -89,7 +89,8 @@ export function analyzeStore(input: ScanInput): ScanResult {
 
   const seed = input.company + (products[0]?.handle ?? '');
   const company = storeName(input.company, (input.homeUrl ?? '').replace(/^https?:\/\//, '').replace(/\/.*$/, ''));
-  const product = products.map(p => shortTitle(p.title, company)).find(Boolean) ?? '';
+  const lang = (/<html[^>]*\blang="([a-z]{2})/i.exec(home)?.[1] ?? input.fields?.['language'] ?? 'en').toLowerCase();
+  const product = lang === 'en' ? products.map(p => shortTitle(p.title, company)).find(Boolean) ?? '' : '';
   const item = itemNoun(products, input.fields);
 
   const gaps: string[] = [];
