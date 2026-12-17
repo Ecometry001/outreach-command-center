@@ -61,8 +61,8 @@ function fieldsFor(fields: Record<string, string>, r: ReturnType<typeof analyzeS
 async function skipListFor(db: SupabaseClient, userId: string, listId: string) {
   const { data: list } = await db.from('contact_lists').select('name').eq('id', listId).single();
   const name = `${(list as { name: string } | null)?.name ?? 'List'} — skipped by scan`;
-  const { data: found } = await db.from('contact_lists').select('id').eq('user_id', userId).eq('name', name).maybeSingle();
-  if (found) return (found as { id: string }).id;
+  const { data: found } = await db.from('contact_lists').select('id').eq('user_id', userId).eq('name', name).order('created_at').limit(1);
+  if (found?.length) return (found[0] as { id: string }).id;
   const { data: made, error } = await db.from('contact_lists').insert({ user_id: userId, name }).select('id').single();
   if (error) throw new Error(error.message);
   return (made as { id: string }).id;
@@ -81,7 +81,7 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
   if (!listIds.length) return { scanned: 0, skipped: 0, remaining: 0, log: [] as string[] };
   let scanned = 0, skipped = 0;
   const log: string[] = [];
-  const skipLists = new Map<string, string>();
+  const skipLists = new Map<string, Promise<string>>(); // shared promise = only one skip list is ever made per list
   while (Date.now() - started < opts.budgetMs) {
     let q = db.from('contacts').select('id,user_id,list_id,company,website,email,custom_fields').in('list_id', listIds).eq('status', 'active').is('custom_fields->>scan_at', null).order('custom_fields->>scan_tries', { ascending: true, nullsFirst: true }).limit((opts.batch ?? 8) + seen.size);
     if (opts.userId) q = q.eq('user_id', opts.userId);
@@ -96,15 +96,22 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
         if ('blocked' in r) {
           const tries = Number(c.custom_fields?.['scan_tries'] ?? 0) + 1;
           const custom: Record<string, string> = { ...(c.custom_fields ?? {}), scan_tries: String(tries), scan_error: `website answered ${r.blocked}` };
-          if (tries >= 3) Object.assign(custom, { scan_at: new Date().toISOString(), scan_skip: 'could not read site', scan_line: '' });
-          await db.from('contacts').update({ custom_fields: custom }).eq('id', c.id);
+          const patch: Record<string, unknown> = { custom_fields: custom };
+          if (tries >= 3) {
+            Object.assign(custom, { scan_at: new Date().toISOString(), scan_skip: 'could not read site', scan_line: '' });
+            const key = c.user_id + c.list_id;
+            if (!skipLists.has(key)) skipLists.set(key, skipListFor(db, c.user_id, c.list_id));
+            patch['list_id'] = await skipLists.get(key); // never email a store without its personal line
+            skipped++;
+          }
+          await db.from('contacts').update(patch).eq('id', c.id);
           return;
         }
         const patch: Record<string, unknown> = { custom_fields: r.custom };
         if (r.skip) {
           const key = c.user_id + c.list_id;
-          if (!skipLists.has(key)) skipLists.set(key, await skipListFor(db, c.user_id, c.list_id));
-          patch['list_id'] = skipLists.get(key);
+          if (!skipLists.has(key)) skipLists.set(key, skipListFor(db, c.user_id, c.list_id));
+          patch['list_id'] = await skipLists.get(key);
           skipped++;
         }
         await db.from('contacts').update(patch).eq('id', c.id);
