@@ -10,7 +10,7 @@ export type ScanInput = {
   fields?: Record<string, string>; // what the lead file already told us (installedappsname, maincategories…)
 };
 export type ScanResult = {
-  skip: '' | 'site down' | 'store locked' | 'no products';
+  skip: '' | 'site down' | 'store locked' | 'no products' | 'no website';
   product: string; item: string; gaps: string[]; line: string;
   facts: { products: number; video: boolean; instagram: boolean; tiktok: boolean; facebook: boolean; youtube: boolean; reviews: boolean; whatsapp: boolean; blog: boolean };
 };
@@ -28,7 +28,9 @@ export function shortTitle(title: string) {
   if (!words.length || /[\u4e00-\u9fff]/.test(clean)) return '';
   const out = words.slice(0, 4);
   while (out.length > 1 && /^(no|non|with|for|and|the|of|in|to|a|an|&|\d+[a-z]*)$/i.test(out.at(-1)!)) out.pop();
-  return out.join(' ');
+  const result = out.join(' ');
+  const real = out.filter(w => /^\p{L}{2,}$/u.test(w.replace(/['&]/g, '')));
+  return real.length >= 2 && result.length >= 6 ? result : '';
 }
 
 /** A plural, lower-case noun for what they sell: "rings", "pet beds", "products". */
