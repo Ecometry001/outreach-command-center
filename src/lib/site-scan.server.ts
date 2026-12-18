@@ -75,13 +75,21 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
   let listIds: string[] = [];
   if (opts.listId) listIds = [opts.listId];
   else {
-    const { data } = await admin.from('campaign_lists').select('list_id, campaigns!inner(state)').eq('campaigns.state', 'draft');
-    listIds = [...new Set(((data ?? []) as { list_id: string }[]).map(r => r.list_id))];
+    // Lists of campaigns not started yet, plus running campaigns whose email uses {{scan_line}} (those send to each store as soon as it is scanned).
+    const { data } = await admin.from('campaign_lists').select('list_id, campaigns!inner(state, campaign_steps(position, body))').in('campaigns.state', ['draft', 'active', 'paused']);
+    type Row = { list_id: string; campaigns: { state: string; campaign_steps: { position: number; body: string }[] } };
+    listIds = [...new Set(((data ?? []) as unknown as Row[]).filter(r => r.campaigns.state === 'draft' || r.campaigns.campaign_steps.some(st => st.position === 0 && st.body.includes('scan_line'))).map(r => r.list_id))];
   }
   if (!listIds.length) return { scanned: 0, skipped: 0, remaining: 0, log: [] as string[] };
   let scanned = 0, skipped = 0;
   const log: string[] = [];
   const skipLists = new Map<string, Promise<string>>(); // shared promise = only one skip list is ever made per list
+  // A launched campaign parks stores that aren't scanned yet; release each one the moment its personal line is ready, or stop it if the store was skipped.
+  const release = async (contactId: string, ready: boolean, why = '') => {
+    const soon = new Date(Date.now() + 86_400_000).toISOString();
+    if (ready) await admin.from('enrollments').update({ due_at: new Date().toISOString() }).eq('contact_id', contactId).eq('status', 'pending').eq('step_position', 0).gt('due_at', soon);
+    else await admin.from('enrollments').update({ status: 'stopped', error_message: `Not sent: store skipped by scan (${why || 'no personal line'})` }).eq('contact_id', contactId).eq('status', 'pending').eq('step_position', 0);
+  };
   while (Date.now() - started < opts.budgetMs) {
     let q = db.from('contacts').select('id,user_id,list_id,company,website,email,custom_fields').in('list_id', listIds).eq('status', 'active').is('custom_fields->>scan_at', null).order('custom_fields->>scan_tries', { ascending: true, nullsFirst: true }).limit((opts.batch ?? 8) + seen.size);
     if (opts.userId) q = q.eq('user_id', opts.userId);
@@ -105,6 +113,7 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
             skipped++;
           }
           await db.from('contacts').update(patch).eq('id', c.id);
+          if (tries >= 3) await release(c.id, false, 'could not read site');
           return;
         }
         const patch: Record<string, unknown> = { custom_fields: r.custom };
@@ -115,9 +124,11 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
           skipped++;
         }
         await db.from('contacts').update(patch).eq('id', c.id);
+        await release(c.id, !r.skip && !!r.line, r.skip);
         scanned++;
       } catch (e) {
         await db.from('contacts').update({ custom_fields: { ...(c.custom_fields ?? {}), scan_at: new Date().toISOString(), scan_skip: '', scan_line: '', scan_error: e instanceof Error ? e.message.slice(0, 200) : 'scan failed' } }).eq('id', c.id);
+        await release(c.id, false, 'scan failed');
       }
     }));
   }
