@@ -81,6 +81,12 @@ export const Route = createFileRoute('/api/ops')({
           return Response.json(await extractSite(String((p as { url?: string }).url ?? '')));
         }
 
+        if (task === 'fetch') {
+          const { fetchPage } = await import('@/lib/extractor.server');
+          const r = await fetchPage(String((p as { url?: string }).url ?? ''));
+          return Response.json({ status: r.status, url: r.url, text: r.html.slice(0, 400000) });
+        }
+
         if (task === 'reverse') {
           const { findSitesForEmail } = await import('@/lib/extractor.server');
           return Response.json(await findSitesForEmail(String((p as { email?: string }).email ?? '')));

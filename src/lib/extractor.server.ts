@@ -25,6 +25,8 @@ async function viaProxy(url: string): Promise<Page | null> {
   return { ...r, url };
 }
 
+export async function fetchPage(url: string) { return get(url, 15000); }
+
 async function get(url: string, ms = 9000): Promise<Page> {
   const first = await getOnce(url, ms);
   if (!blocked(first.status)) return first;
