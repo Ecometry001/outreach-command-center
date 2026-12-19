@@ -17,13 +17,19 @@ describe('site scan', () => {
     expect(itemNoun(products)).toBe('rings');
     expect(itemNoun([], { maincategories: '["Apparel & Accessories","Apparel & Accessories / Jewelry"]' })).toBe('jewelry');
   });
+  it('leads with trust when social media is missing', () => {
+    const r = analyzeStore({ company: 'Lunavo', homeHtml: '<html lang="en">', products, productHtml: '<img>' });
+    expect(r.line).toContain("couldn't find Lunavo on Instagram, TikTok or Facebook");
+    expect(r.line).toContain("people don't buy from a place they don't trust");
+    expect(r.line).toContain('no customer reviews');
+  });
   it('writes a line with the two biggest gaps', () => {
     const r = analyzeStore({ company: 'Evertavelo', homeHtml: '<a href="https://instagram.com/evertavelo">ig</a>', products, productHtml: '<img>' });
     expect(r.skip).toBe('');
     expect(r.line).toContain('Evertavelo');
     expect(r.line).toContain('Sterling Silver Moonstone Ring Adjustable');
-    expect(r.line).toContain("there's no video on your product pages");
-    expect(r.line).toContain('TikTok');
+    expect(r.line).toContain("I can see you're on Instagram, but there's no TikTok linked");
+    expect(r.line).toContain("people don't buy from a place they don't trust");
   });
   it('never uses junk category names or default store names', () => {
     expect(itemNoun([{ title: 'x', handle: 'x', product_type: 'Hot Sales' }])).toBe('products');

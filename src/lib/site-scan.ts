@@ -106,9 +106,28 @@ export function analyzeStore(input: ScanInput): ScanResult {
     ? pick([`I spent a few minutes on ${company} and looked at your ${product}.`, `I was going through ${company} earlier, mainly the ${product}.`, `I checked out ${company} today, especially your ${product}.`], seed)
     : pick([`I spent a few minutes going through ${company}.`, `I was looking through ${company} earlier today.`], seed);
   const good = pick(['The store looks clean', 'The product photos look good', 'Nice setup overall'], seed + 'g');
+  const thing = product ? `the ${product}` : `your ${item}`;
+
+  // Trust first: shoppers check a brand's social media before they buy from a store they don't know.
+  const social = [facts.instagram && 'Instagram', facts.tiktok && 'TikTok', facts.facebook && 'Facebook', facts.youtube && 'YouTube'].filter(Boolean) as string[];
+  let trust = '';
+  if (social.length === 0) {
+    trust = `${opener} ${good}, but I couldn't find ${company} on Instagram, TikTok or Facebook anywhere on the site.\n\nThat matters more than it looks. Before buying from a store they don't know, most shoppers look the brand up on social media first. When they can't find it, they start to doubt it, and people don't buy from a place they don't trust.`;
+  } else if (!facts.tiktok) {
+    trust = `${opener} ${good}. I can see you're on ${social.join(' and ')}, but there's no TikTok linked, and that's where most shoppers discover brands like yours now.\n\nShoppers judge a brand by how active and trusted it looks online before they buy, and people don't buy from a place they don't trust.`;
+  } else if (!facts.reviews) {
+    trust = `${opener} ${good}, but there are no customer reviews showing yet.\n\nWithout reviews, a new visitor has no proof that anyone else has bought and loved ${thing}, and people don't buy from a place they don't trust.`;
+  }
+  // One more real gap that hurts trust, if there is one.
+  const extra = !trust ? ''
+    : !facts.reviews && !trust.includes('reviews') ? `On top of that, there are no customer reviews showing yet, so visitors have no proof from other buyers.`
+    : !facts.video ? `And with no video on your product pages, visitors can't really see ${thing} before they decide.`
+    : '';
   const top = gaps.slice(0, 2);
-  const line = top.length === 0
-    ? `${opener} ${good}, and I had a couple of ideas to get more buyers to your ${item}.`
-    : `${opener} ${good}, but ${top.length === 2 ? `${top[0]}, and ${top[1]}` : top[0]}.`;
+  const line = trust
+    ? (extra ? `${trust}\n\n${extra}` : trust)
+    : top.length === 0
+      ? `${opener} ${good}, and I had a couple of ideas to get more buyers to your ${item}.`
+      : `${opener} ${good}, but ${top.length === 2 ? `${top[0]}, and ${top[1]}` : top[0]}.`;
   return { skip: '', store: company, product, item, gaps, line, facts };
 }
