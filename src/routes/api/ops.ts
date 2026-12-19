@@ -87,6 +87,16 @@ export const Route = createFileRoute('/api/ops')({
           return Response.json({ status: r.status, url: r.url, text: r.html.slice(0, 400000) });
         }
 
+        if (task === 'tidy') {
+          const q = p as { inbox_id?: string; trash?: string[]; star?: string[] };
+          const { data: inbox } = await db.from('inboxes').select('*').eq('id', q.inbox_id ?? '').single();
+          const { data: secret } = await db.from('inbox_secrets').select('app_password').eq('inbox_id', q.inbox_id ?? '').single();
+          if (!inbox || !secret) return Response.json({ error: 'inbox not found' }, { status: 404 });
+          const { gmailTidy } = await import('@/lib/gmail-tidy.server');
+          try { return Response.json(await gmailTidy(inbox.email, secret.app_password, inbox, (q.trash ?? []).slice(0, 300), (q.star ?? []).slice(0, 100))); }
+          catch (e) { return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 }); }
+        }
+
         if (task === 'reverse') {
           const { findSitesForEmail } = await import('@/lib/extractor.server');
           return Response.json(await findSitesForEmail(String((p as { email?: string }).email ?? '')));
