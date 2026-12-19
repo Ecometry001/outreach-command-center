@@ -88,7 +88,7 @@ export async function extractSite(input: string, opts: { maxPages?: number } = {
 /** Websites connected to an email address. Every candidate is opened and only counts as "confirmed" if the address is really on it. */
 export async function findSitesForEmail(emailRaw: string, known: { website: string; company: string }[] = []) {
   const email = emailRaw.trim().toLowerCase();
-  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email)) return { email, sites: [], note: 'That doesn’t look like an email address.' };
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email)) return { email, sites: [], searched: '', note: 'That doesn’t look like an email address.' };
   const candidates = new Map<string, string>(); // host -> where we found the idea
   const domain = email.split('@')[1] ?? '';
   if (!FREE_MAIL.test(email)) candidates.set(domain, 'the email’s own domain');
@@ -96,11 +96,14 @@ export async function findSitesForEmail(emailRaw: string, known: { website: stri
 
   // Public web search for the exact address (two engines, whichever answers).
   const q = encodeURIComponent(`"${email}"`);
+  const engines = ['duckduckgo', 'bing', 'mojeek'];
   const searches = await Promise.all([
     get(`https://html.duckduckgo.com/html/?q=${q}`, 9000),
     get(`https://www.bing.com/search?q=${q}&count=30`, 9000),
+    get(`https://www.mojeek.com/search?q=${q}`, 9000),
   ]);
-  const skip = /(duckduckgo|bing|microsoft|google|facebook|instagram|linkedin|twitter|x\.com|youtube|tiktok|pinterest|reddit|wikipedia|amazon|ebay|aliexpress|alibaba|yelp|trustpilot|scamadviser|whois|emailrep|hunter\.io|rocketreach|zoominfo|apollo|signalhire|contactout|lusha)\./i;
+  const searched = searches.map((s, i) => `${engines[i]}: ${s.status === 200 ? 'ok' : s.status || 'no answer'}`).join(', ');
+  const skip = /(duckduckgo|bing|mojeek|microsoft|google|facebook|instagram|linkedin|twitter|x\.com|youtube|tiktok|pinterest|reddit|wikipedia|amazon|ebay|aliexpress|alibaba|yelp|trustpilot|scamadviser|whois|emailrep|hunter\.io|rocketreach|zoominfo|apollo|signalhire|contactout|lusha)\./i;
   for (const s of searches) {
     for (const m of s.html.matchAll(/(?:uddg=|href=")(https?(?:%3A|:)(?:%2F|\/){2}[^"&]+)/gi)) {
       let u = m[1] ?? '';
@@ -119,5 +122,5 @@ export async function findSitesForEmail(emailRaw: string, known: { website: stri
     for (const r of results) if (r.reachable && (r.confirmed || r.source !== 'web search')) sites.push(r);
   }
   sites.sort((a, b) => Number(b.confirmed) - Number(a.confirmed));
-  return { email, sites, note: sites.length ? '' : 'No public website shows this address. Personal Gmail addresses are often only used privately, so there may be nothing public to find.' };
+  return { email, sites, searched, note: sites.length ? '' : 'No public website shows this address. Personal Gmail addresses are often only used privately, so there may be nothing public to find.' };
 }
