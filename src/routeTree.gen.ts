@@ -21,6 +21,7 @@ import { Route as AuthenticatedPipelineRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedRepliesRouteImport } from './routes/_authenticated/replies'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as ApiEngineRouteImport } from './routes/api/engine'
+import { Route as ApiOpsRouteImport } from './routes/api/ops'
 import { Route as AppIconNameRouteImport } from './routes/app-icon/$name'
 
 const IndexRoute = IndexRouteImport.update({
@@ -82,6 +83,11 @@ const ApiEngineRoute = ApiEngineRouteImport.update({
   path: '/api/engine',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiOpsRoute = ApiOpsRouteImport.update({
+  id: '/api/ops',
+  path: '/api/ops',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppIconNameRoute = AppIconNameRouteImport.update({
   id: '/app-icon/$name',
   path: '/app-icon/$name',
@@ -100,6 +106,7 @@ export interface FileRoutesByFullPath {
   '/replies': typeof AuthenticatedRepliesRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/api/engine': typeof ApiEngineRoute
+  '/api/ops': typeof ApiOpsRoute
   '/app-icon/$name': typeof AppIconNameRoute
 }
 export interface FileRoutesByTo {
@@ -114,6 +121,7 @@ export interface FileRoutesByTo {
   '/replies': typeof AuthenticatedRepliesRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/api/engine': typeof ApiEngineRoute
+  '/api/ops': typeof ApiOpsRoute
   '/app-icon/$name': typeof AppIconNameRoute
 }
 export interface FileRoutesById {
@@ -130,6 +138,7 @@ export interface FileRoutesById {
   '/_authenticated/replies': typeof AuthenticatedRepliesRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/api/engine': typeof ApiEngineRoute
+  '/api/ops': typeof ApiOpsRoute
   '/app-icon/$name': typeof AppIconNameRoute
 }
 export interface FileRouteTypes {
@@ -146,6 +155,7 @@ export interface FileRouteTypes {
     | '/replies'
     | '/settings'
     | '/api/engine'
+    | '/api/ops'
     | '/app-icon/$name'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -160,6 +170,7 @@ export interface FileRouteTypes {
     | '/replies'
     | '/settings'
     | '/api/engine'
+    | '/api/ops'
     | '/app-icon/$name'
   id:
     | '__root__'
@@ -175,6 +186,7 @@ export interface FileRouteTypes {
     | '/_authenticated/replies'
     | '/_authenticated/settings'
     | '/api/engine'
+    | '/api/ops'
     | '/app-icon/$name'
   fileRoutesById: FileRoutesById
 }
@@ -183,6 +195,7 @@ export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
   ApiEngineRoute: typeof ApiEngineRoute
+  ApiOpsRoute: typeof ApiOpsRoute
   AppIconNameRoute: typeof AppIconNameRoute
 }
 
@@ -272,6 +285,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiEngineRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ops': {
+      id: '/api/ops'
+      path: '/api/ops'
+      fullPath: '/api/ops'
+      preLoaderRoute: typeof ApiOpsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/app-icon/$name': {
       id: '/app-icon/$name'
       path: '/app-icon/$name'
@@ -312,6 +332,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
   ApiEngineRoute: ApiEngineRoute,
+  ApiOpsRoute: ApiOpsRoute,
   AppIconNameRoute: AppIconNameRoute,
 }
 export const routeTree = rootRouteImport
