@@ -5,14 +5,38 @@ import { findEmails, findPhones, findWhatsApp, findSocials, contactLinks, rankEm
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 type Page = { url: string; status: number; html: string };
 
+// Optional scraping service (ScraperAPI). Shopify blocks most cloud servers, so blocked pages are fetched through it.
+let proxyKey: { key: string; at: number } | null = null;
+async function scraperKey() {
+  if (proxyKey && Date.now() - proxyKey.at < 60_000) return proxyKey.key;
+  try {
+    const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+    const { data } = await (supabaseAdmin as unknown as import('@supabase/supabase-js').SupabaseClient).from('app_settings').select('scraper_api_key').not('scraper_api_key', 'is', null).neq('scraper_api_key', '').limit(1);
+    proxyKey = { key: String((data?.[0] as { scraper_api_key?: string } | undefined)?.scraper_api_key ?? ''), at: Date.now() };
+  } catch { proxyKey = { key: '', at: Date.now() }; }
+  return proxyKey.key;
+}
+const blocked = (s: number) => s === 429 || s === 503 || s === 403 || s === 430;
+
+async function viaProxy(url: string): Promise<Page | null> {
+  const key = await scraperKey();
+  if (!key) return null;
+  const r = await getOnce(`https://api.scraperapi.com/?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(url)}&keep_headers=false`, 60000);
+  return { ...r, url };
+}
+
 async function get(url: string, ms = 9000): Promise<Page> {
-  // Shopify and Cloudflare answer 429/503 when a server asks too fast: wait and try again, a little longer each time.
-  for (let attempt = 0; attempt < 4; attempt++) {
+  const first = await getOnce(url, ms);
+  if (!blocked(first.status)) return first;
+  // Blocked: use the scraping service if one is set up, otherwise wait and try again a little later.
+  const proxied = await viaProxy(url);
+  if (proxied && proxied.status === 200) return proxied;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await new Promise(res => setTimeout(res, 3000 * (attempt + 1) + Math.random() * 1500));
     const r = await getOnce(url, ms);
-    if (r.status !== 429 && r.status !== 503) return r;
-    await new Promise(res => setTimeout(res, 2500 * (attempt + 1) + Math.random() * 1500));
+    if (!blocked(r.status)) return r;
   }
-  return getOnce(url, ms);
+  return proxied ?? first;
 }
 
 async function getOnce(url: string, ms = 9000): Promise<Page> {
@@ -92,7 +116,7 @@ export async function extractSite(input: string, opts: ExtractOptions = {}): Pro
     const ok = tries.find(t => t.status === 200);
     if (ok) home = { ...ok, url: base + '/' };
   }
-  if (home.status !== 200) return { ...empty, note: home.status === 0 ? 'The website could not be reached (it may be down or the address is wrong).' : `The website answered with error ${home.status}, it may be blocking visitors like us.` };
+  if (home.status !== 200) return { ...empty, note: home.status === 0 ? 'The website could not be reached (it may be down or the address is wrong).' : `The website blocked the scan (error ${home.status}).${(await scraperKey()) ? '' : ' Add a ScraperAPI key in Settings to get past blocks like this.'}` };
 
   const origin = new URL(home.url).origin;
   const isShopify = /cdn\.shopify\.com|Shopify\.theme|myshopify\.com/i.test(home.html);

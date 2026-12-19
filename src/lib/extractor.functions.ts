@@ -20,3 +20,20 @@ export const extractFromEmail = createServerFn({ method: 'POST' }).middleware([r
   const { findSitesForEmail } = await import('./extractor.server');
   return findSitesForEmail(data.email, (rows ?? []) as { website: string; company: string }[]);
 });
+
+export const getScraperKey = createServerFn({ method: 'GET' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
+  const { data } = await untyped(context.supabase).from('app_settings').select('scraper_api_key').eq('user_id', context.userId).maybeSingle();
+  return { key: (data as { scraper_api_key?: string } | null)?.scraper_api_key ?? '' };
+});
+
+/** Saves the ScraperAPI key and checks it works (shows the credits left). */
+export const saveScraperKey = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(d => z.object({ key: z.string().trim().max(200) }).parse(d)).handler(async ({ data, context }) => {
+  const db = untyped(context.supabase); await owner(db);
+  const { error } = await db.from('app_settings').upsert({ user_id: context.userId, scraper_api_key: data.key, updated_at: new Date().toISOString() });
+  if (error) throw new Error(error.message);
+  if (!data.key) return { left: null as number | null };
+  const res = await fetch(`https://api.scraperapi.com/account?api_key=${encodeURIComponent(data.key)}`, { signal: AbortSignal.timeout(15000) }).catch(() => null);
+  const json = res?.ok ? await res.json().catch(() => null) as { requestCount?: number; requestLimit?: number } | null : null;
+  if (!json || typeof json.requestLimit !== 'number') throw new Error('Saved, but ScraperAPI did not accept this key. Copy it again from dashboard.scraperapi.com.');
+  return { left: json.requestLimit - (json.requestCount ?? 0) };
+});

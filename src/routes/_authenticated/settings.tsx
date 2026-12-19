@@ -10,6 +10,7 @@ import { getSettings, saveSettings, testAlert, addSuppressions, removeSuppressio
 import { supabase } from '@/integrations/supabase/client';
 import { settingsOptions } from '@/features/outreach/growth-data';
 import { getVerifierKey, saveVerifierKey } from '@/lib/verify.functions';
+import { getScraperKey, saveScraperKey } from '@/lib/extractor.functions';
 
 export const Route = createFileRoute('/_authenticated/settings')({
   head: () => pageHead('Settings'),
@@ -44,6 +45,7 @@ function Page() {
           <div className="field-heading"><Sparkles size={15} /> Backup AI key (free)</div>
           <label className="form-field">Google AI key<input value={s.ai_api_key ?? ''} onChange={set('ai_api_key')} placeholder="AIza…" autoComplete="off" /><small>When your Lovable AI allowance runs out, AI sorting, follow-up drafts and first lines switch to this key automatically, and back again when Lovable renews. Get one free at aistudio.google.com/apikey (sign in with Google → Create API key), then paste it here and Save.</small></label>
           <VerifierKey />
+          <ScraperKey />
 
           <div className="field-heading"><Bell size={15} /> Instant alerts for interested replies</div>
           <label className="form-field">Send alerts to this email<input type="email" value={s.alert_email} onChange={set('alert_email')} placeholder="you@gmail.com" /><small>Sent from one of your connected inboxes when the AI marks a reply as Interested or a Question.</small></label>
@@ -108,6 +110,22 @@ function TemplateForm({ template, onClose }: { template: Template | null; onClos
         <div className="modal-actions"><button type="button" className="button secondary" onClick={onClose}>Cancel</button><button className="button primary" disabled={busy}>Save</button></div>
       </form>
     </Modal>
+  );
+}
+
+/** Optional ScraperAPI key: lets the Extractor and the scanner read stores that block cloud servers (most Shopify stores). */
+function ScraperKey() {
+  const { run, busy } = useAction();
+  const [key, setKey] = useState<string | null>(null);
+  useEffect(() => { getScraperKey().then(r => setKey(r.key)).catch(() => setKey('')); }, []);
+  return (
+    <div className="form-field">Scraping key for the Extractor (ScraperAPI)
+      <div style={{ display: 'flex', gap: 6 }}>
+        <input value={key ?? ''} onChange={e => setKey(e.target.value)} placeholder={key === null ? 'Loading…' : 'Paste your ScraperAPI key'} autoComplete="off" style={{ flex: 1 }} />
+        <button type="button" className="button secondary" disabled={busy || key === null} onClick={() => run(() => saveScraperKey({ data: { key: key ?? '' } }), r => r.left === null ? 'Key removed' : `Key works: ${r.left.toLocaleString()} requests left`)}>Save key</button>
+      </div>
+      <small>Shopify blocks most cloud servers, so without this many stores come back “blocked”. With it, blocked pages are read through ScraperAPI. Sign up free at scraperapi.com (5,000 free requests), copy the API key from the dashboard and paste it here.</small>
+    </div>
   );
 }
 
