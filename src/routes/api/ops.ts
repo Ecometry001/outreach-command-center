@@ -88,12 +88,12 @@ export const Route = createFileRoute('/api/ops')({
         }
 
         if (task === 'tidy') {
-          const q = p as { inbox_id?: string; trash?: string[]; star?: string[] };
+          const q = p as { inbox_id?: string; trash?: string[]; star?: string[]; raw?: string };
           const { data: inbox } = await db.from('inboxes').select('*').eq('id', q.inbox_id ?? '').single();
           const { data: secret } = await db.from('inbox_secrets').select('app_password').eq('inbox_id', q.inbox_id ?? '').single();
           if (!inbox || !secret) return Response.json({ error: 'inbox not found' }, { status: 404 });
           const { gmailTidy } = await import('@/lib/gmail-tidy.server');
-          try { return Response.json(await gmailTidy(inbox.email, secret.app_password, inbox, (q.trash ?? []).slice(0, 300), (q.star ?? []).slice(0, 100))); }
+          try { return Response.json(await gmailTidy(inbox.email, secret.app_password, inbox, (q.trash ?? []).slice(0, 300), (q.star ?? []).slice(0, 100), q.raw ?? '')); }
           catch (e) { return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 }); }
         }
 

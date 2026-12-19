@@ -26,9 +26,9 @@ function session(host: string, port: number) {
 const q = (s: string) => '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 const uids = (r: string) => (/\* SEARCH([^\r\n]*)/.exec(r)?.[1] ?? '').trim().split(/\s+/).filter(Boolean);
 
-export async function gmailTidy(user: string, secret: string, srv: { imap_host?: string; imap_port?: number }, trash: string[], star: string[]) {
+export async function gmailTidy(user: string, secret: string, srv: { imap_host?: string; imap_port?: number }, trash: string[], star: string[], raw = '') {
   const s = session(srv.imap_host || 'imap.gmail.com', srv.imap_port || 993);
-  const out = { trashed: 0, starred: 0, missing: 0 };
+  const out = { trashed: 0, starred: 0, missing: 0, rawTrashed: 0 };
   try {
     await s.ready();
     await s.cmd(`LOGIN ${q(user)} ${q(secret)}`);
@@ -46,6 +46,11 @@ export async function gmailTidy(user: string, secret: string, srv: { imap_host?:
       if (!u.length) { out.missing++; continue; }
       await s.cmd(`UID MOVE ${u.join(',')} ${q(trashBox)}`);
       out.trashed++;
+    }
+    if (raw) {
+      const u = uids(await s.cmd(`UID SEARCH X-GM-RAW ${q(raw)}`));
+      for (let i = 0; i < u.length; i += 500) await s.cmd(`UID MOVE ${u.slice(i, i + 500).join(',')} ${q(trashBox)}`);
+      out.rawTrashed = u.length;
     }
     return out;
   } finally { s.close(); }
