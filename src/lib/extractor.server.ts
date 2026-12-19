@@ -1,0 +1,123 @@
+// Server-only: the Extractor. Opens a store's pages and finds every way to contact it,
+// and finds the websites behind an email address (each one checked by opening the site).
+import { findEmails, findPhones, findWhatsApp, findSocials, contactLinks, rankEmails, normalizeHost, FREE_MAIL, type Found } from './extractor';
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+type Page = { url: string; status: number; html: string };
+
+async function get(url: string, ms = 9000): Promise<Page> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    const res = await fetch(url, { signal: controller.signal, redirect: 'follow', headers: { 'user-agent': UA, accept: 'text/html,application/json;q=0.9,*/*;q=0.8', 'accept-language': 'en-US,en;q=0.9' } });
+    const html = res.ok ? (await res.text()).slice(0, 1_500_000) : '';
+    return { url: res.url || url, status: res.status, html };
+  } catch { return { url, status: 0, html: '' }; } finally { clearTimeout(timer); }
+}
+
+// Pages that usually hold a store's email: Shopify's own policy pages first (every Shopify store has them),
+// then the usual contact/about/legal pages on any platform.
+const STANDARD = [
+  '/policies/contact-information', '/policies/privacy-policy', '/policies/refund-policy', '/policies/terms-of-service', '/policies/shipping-policy', '/policies/legal-notice',
+  '/pages/contact', '/pages/contact-us', '/pages/about', '/pages/about-us', '/pages/faq', '/pages/faqs', '/pages/shipping', '/pages/returns', '/pages/impressum', '/pages/imprint', '/pages/wholesale',
+  '/contact', '/contact-us', '/about', '/about-us', '/privacy-policy', '/privacy', '/terms', '/terms-and-conditions', '/imprint', '/impressum', '/legal', '/faq', '/support', '/kontakt',
+];
+
+export type Extracted = {
+  input: string; site: string; store: string; reachable: boolean; platform: string;
+  emails: ReturnType<typeof rankEmails>; phones: string[]; whatsapp: string[]; socials: Record<string, string>;
+  pagesChecked: number; pagesWithEmail: string[]; note: string;
+};
+
+export async function extractSite(input: string, opts: { maxPages?: number } = {}): Promise<Extracted> {
+  const host = normalizeHost(input);
+  const empty: Extracted = { input, site: host, store: '', reachable: false, platform: '', emails: [], phones: [], whatsapp: [], socials: {}, pagesChecked: 0, pagesWithEmail: [], note: '' };
+  if (!host || !host.includes('.')) return { ...empty, note: 'That doesn’t look like a website address.' };
+
+  let home = await get(`https://${host}`);
+  if (home.status !== 200 && !host.startsWith('www.')) { const alt = await get(`https://www.${host}`); if (alt.status === 200) home = alt; }
+  if (home.status !== 200) return { ...empty, note: home.status === 0 ? 'The website could not be reached (it may be down or the address is wrong).' : `The website answered with error ${home.status}, it may be blocking visitors like us.` };
+
+  const origin = new URL(home.url).origin;
+  const isShopify = /cdn\.shopify\.com|Shopify\.theme|myshopify\.com/i.test(home.html);
+  const title = (/<meta[^>]+property="og:site_name"[^>]+content="([^"]+)"/i.exec(home.html)?.[1] ?? /<title[^>]*>([^<]+)/i.exec(home.html)?.[1] ?? '').trim();
+
+  const found = new Map<string, Found>();
+  const phones = new Set<string>(), whatsapp = new Set<string>();
+  let socials: Record<string, string> = {};
+  const pagesWithEmail = new Set<string>();
+  const take = (page: Page) => {
+    if (page.status !== 200 || !page.html) return;
+    const path = new URL(page.url).pathname || '/';
+    for (const { email, how } of findEmails(page.html)) {
+      const f = found.get(email) ?? { value: email, pages: [], how: [] };
+      if (!f.pages.includes(path)) f.pages.push(path);
+      f.how.push(how);
+      found.set(email, f);
+      pagesWithEmail.add(path);
+    }
+    findPhones(page.html).forEach(p => phones.add(p));
+    findWhatsApp(page.html).forEach(p => whatsapp.add(p));
+    socials = { ...findSocials(page.html), ...socials };
+  };
+  take(home);
+
+  const queue = [...new Set([...contactLinks(home.html, origin), ...STANDARD.map(p => origin + p)])].filter(u => u !== origin && u !== `${origin}/`).slice(0, opts.maxPages ?? 34);
+  let checked = 1;
+  for (let i = 0; i < queue.length; i += 8) {
+    const pages = await Promise.all(queue.slice(i, i + 8).map(u => get(u, 8000)));
+    pages.forEach(take);
+    checked += pages.length;
+  }
+
+  // Last try on Shopify: the store's public info file.
+  if (isShopify && found.size === 0) {
+    const meta = await get(`${origin}/meta.json`, 6000);
+    take({ ...meta, html: meta.html.replace(/\\\//g, '/') });
+    checked++;
+  }
+
+  const emails = rankEmails(found, new URL(origin).hostname);
+  return {
+    input, site: origin, store: title.replace(/\s*[|–-].*$/, '').slice(0, 80), reachable: true, platform: isShopify ? 'Shopify' : '',
+    emails, phones: [...phones].slice(0, 8), whatsapp: [...whatsapp], socials, pagesChecked: checked, pagesWithEmail: [...pagesWithEmail],
+    note: emails.length ? '' : 'No email is published on this website’s public pages. Try its Instagram/Facebook page or the contact form.',
+  };
+}
+
+/** Websites connected to an email address. Every candidate is opened and only counts as "confirmed" if the address is really on it. */
+export async function findSitesForEmail(emailRaw: string, known: { website: string; company: string }[] = []) {
+  const email = emailRaw.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email)) return { email, sites: [], note: 'That doesn’t look like an email address.' };
+  const candidates = new Map<string, string>(); // host -> where we found the idea
+  const domain = email.split('@')[1] ?? '';
+  if (!FREE_MAIL.test(email)) candidates.set(domain, 'the email’s own domain');
+  for (const k of known) { const h = normalizeHost(k.website); if (h) candidates.set(h, 'your contact lists'); }
+
+  // Public web search for the exact address (two engines, whichever answers).
+  const q = encodeURIComponent(`"${email}"`);
+  const searches = await Promise.all([
+    get(`https://html.duckduckgo.com/html/?q=${q}`, 9000),
+    get(`https://www.bing.com/search?q=${q}&count=30`, 9000),
+  ]);
+  const skip = /(duckduckgo|bing|microsoft|google|facebook|instagram|linkedin|twitter|x\.com|youtube|tiktok|pinterest|reddit|wikipedia|amazon|ebay|aliexpress|alibaba|yelp|trustpilot|scamadviser|whois|emailrep|hunter\.io|rocketreach|zoominfo|apollo|signalhire|contactout|lusha)\./i;
+  for (const s of searches) {
+    for (const m of s.html.matchAll(/(?:uddg=|href=")(https?(?:%3A|:)(?:%2F|\/){2}[^"&]+)/gi)) {
+      let u = m[1] ?? '';
+      try { u = decodeURIComponent(u); const h = new URL(u).hostname.toLowerCase(); if (!skip.test(h) && !candidates.has(h)) candidates.set(h, 'web search'); } catch { /* skip */ }
+    }
+  }
+
+  const hosts = [...candidates.entries()].slice(0, 12);
+  const sites: { site: string; source: string; confirmed: boolean; store: string; foundOn: string[]; otherEmails: string[] }[] = [];
+  for (let i = 0; i < hosts.length; i += 4) {
+    const results = await Promise.all(hosts.slice(i, i + 4).map(async ([host, source]) => {
+      const r = await extractSite(host, { maxPages: 18 });
+      const hit = r.emails.find(e => e.email === email);
+      return { site: r.site || host, source, confirmed: !!hit, store: r.store, foundOn: hit?.pages ?? [], otherEmails: r.emails.filter(e => e.email !== email).slice(0, 5).map(e => e.email), reachable: r.reachable };
+    }));
+    for (const r of results) if (r.reachable && (r.confirmed || r.source !== 'web search')) sites.push(r);
+  }
+  sites.sort((a, b) => Number(b.confirmed) - Number(a.confirmed));
+  return { email, sites, note: sites.length ? '' : 'No public website shows this address. Personal Gmail addresses are often only used privately, so there may be nothing public to find.' };
+}

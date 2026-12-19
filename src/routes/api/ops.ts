@@ -76,6 +76,16 @@ export const Route = createFileRoute('/api/ops')({
           return Response.json({ leads: data ?? [] });
         }
 
+        if (task === 'extract') {
+          const { extractSite } = await import('@/lib/extractor.server');
+          return Response.json(await extractSite(String((p as { url?: string }).url ?? '')));
+        }
+
+        if (task === 'reverse') {
+          const { findSitesForEmail } = await import('@/lib/extractor.server');
+          return Response.json(await findSitesForEmail(String((p as { email?: string }).email ?? '')));
+        }
+
         if (task === 'inboxes') {
           return Response.json({ inboxes: inboxes.map(i => ({ email: i.email, active: i.active, status: i.status, paused_reason: i.paused_reason, paused_until: i.limit_paused_until, daily_limit: i.daily_limit })) });
         }
