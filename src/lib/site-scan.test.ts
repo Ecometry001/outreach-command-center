@@ -48,3 +48,12 @@ describe('site scan', () => {
     expect(analyzeStore({ company: 'x', homeHtml: '<html>', products: [] }).skip).toBe('no products');
   });
 });
+
+describe('normal message', () => {
+  it('reads well with or without a store name', async () => {
+    const { genericLine } = await import('./site-scan');
+    expect(genericLine('', '')).toContain('I came across your store');
+    expect(genericLine('lunavo', '')).toContain('I came across Lunavo');
+    expect(genericLine('', 'www.orceris.com')).toContain('I came across Orceris');
+  });
+});

@@ -131,3 +131,10 @@ export function analyzeStore(input: ScanInput): ScanResult {
       : `${opener} ${good}, but ${top.length === 2 ? `${top[0]}, and ${top[1]}` : top[0]}.`;
   return { skip: '', store: company, product, item, gaps, line, facts };
 }
+
+/** Normal message for a store we could not read (site blocked us, timed out, or the scan failed): no store-specific claims. */
+export function genericLine(company: string, host = '') {
+  const store = company.trim() || host ? storeName(company, host) : 'your store';
+  return `I came across ${store} and had a look at what you're building.\n\nOne thing I keep seeing with online stores is how much buyers rely on trust before they buy. Most shoppers look a brand up on social media and check its reviews first, and people don't buy from a place they don't trust.`;
+}
+

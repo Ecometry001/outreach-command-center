@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabaseAdmin } from '@/integrations/supabase/client.server';
-import { analyzeStore, type ScanProduct } from './site-scan';
+import { analyzeStore, genericLine, storeName, type ScanProduct } from './site-scan';
 
 const admin = supabaseAdmin as unknown as SupabaseClient;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
@@ -16,6 +16,11 @@ async function get(url: string, ms = 8000): Promise<Got> {
 }
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const FREE_MAIL = /^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|aol|qq|163|126|yeah|sina|foxmail|proton|protonmail|gmx|mail|yandex|zoho)\./i;
+
+const hostOf = (c: { website?: string | null; email: string }) => {
+  const d = c.email.split('@')[1] ?? '';
+  return (c.website || (FREE_MAIL.test(d) ? '' : d)).replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim().toLowerCase();
+};
 
 type Contact = { id: string; user_id: string; list_id: string; company: string; website: string; email: string; custom_fields: Record<string, string> | null };
 
@@ -106,14 +111,19 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
           const custom: Record<string, string> = { ...(c.custom_fields ?? {}), scan_tries: String(tries), scan_error: `website answered ${r.blocked}` };
           const patch: Record<string, unknown> = { custom_fields: custom };
           if (tries >= 3) {
-            Object.assign(custom, { scan_at: new Date().toISOString(), scan_skip: 'could not read site', scan_line: '' });
-            const key = c.user_id + c.list_id;
-            if (!skipLists.has(key)) skipLists.set(key, skipListFor(db, c.user_id, c.list_id));
-            patch['list_id'] = await skipLists.get(key); // never email a store without its personal line
-            skipped++;
+            // Couldn't read the site (it blocks bots or kept timing out): still email them, with the normal message.
+            Object.assign(custom, { scan_at: new Date().toISOString(), scan_skip: '', scan_line: genericLine(c.company ?? '', hostOf(c)), scan_store: storeName(c.company ?? '', hostOf(c)), scan_item: 'products', scan_generic: 'could not read site' });
           }
           await db.from('contacts').update(patch).eq('id', c.id);
-          if (tries >= 3) await release(c.id, false, 'could not read site');
+          if (tries >= 3) await release(c.id, true);
+          return;
+        }
+        if (r.skip === 'no website') {
+          // No website to read: still email them, with the normal message.
+          const name = (c.company ?? '').trim() ? storeName(c.company, '') : 'your store';
+          await db.from('contacts').update({ custom_fields: { ...r.custom, scan_skip: '', scan_line: genericLine(c.company ?? '', ''), scan_store: name, scan_item: 'products', scan_generic: 'no website' } }).eq('id', c.id);
+          await release(c.id, true);
+          scanned++;
           return;
         }
         const patch: Record<string, unknown> = { custom_fields: r.custom };
@@ -127,8 +137,8 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
         await release(c.id, !r.skip && !!r.line, r.skip);
         scanned++;
       } catch (e) {
-        await db.from('contacts').update({ custom_fields: { ...(c.custom_fields ?? {}), scan_at: new Date().toISOString(), scan_skip: '', scan_line: '', scan_error: e instanceof Error ? e.message.slice(0, 200) : 'scan failed' } }).eq('id', c.id);
-        await release(c.id, false, 'scan failed');
+        await db.from('contacts').update({ custom_fields: { ...(c.custom_fields ?? {}), scan_at: new Date().toISOString(), scan_skip: '', scan_line: genericLine(c.company ?? '', hostOf(c)), scan_store: storeName(c.company ?? '', hostOf(c)), scan_item: 'products', scan_generic: 'scan failed', scan_error: e instanceof Error ? e.message.slice(0, 200) : 'scan failed' } }).eq('id', c.id);
+        await release(c.id, true);
       }
     }));
   }
