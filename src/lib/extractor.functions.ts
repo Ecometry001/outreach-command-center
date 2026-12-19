@@ -7,10 +7,10 @@ const untyped = (db: unknown) => db as SupabaseClient;
 const owner = async (db: SupabaseClient) => { const r = await db.rpc('is_workspace_owner'); if (r.data !== true) throw new Error('Only the workspace owner can do this.'); };
 
 /** Finds every email, phone, WhatsApp and social link a store publishes. */
-export const extractFromSite = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(d => z.object({ url: z.string().min(3).max(300) }).parse(d)).handler(async ({ data, context }) => {
+export const extractFromSite = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(d => z.object({ url: z.string().min(3).max(300), mode: z.enum(['single', 'quick', 'deep']).default('quick'), focus: z.enum(['all', 'contact']).default('all'), extra: z.array(z.string().max(120)).max(20).default([]), checkout: z.boolean().default(false) }).parse(d)).handler(async ({ data, context }) => {
   await owner(untyped(context.supabase));
   const { extractSite } = await import('./extractor.server');
-  return extractSite(data.url);
+  return extractSite(data.url, { mode: data.mode, focus: data.focus, extra: data.extra, checkout: data.checkout });
 });
 
 /** Finds the websites connected to an email address. */

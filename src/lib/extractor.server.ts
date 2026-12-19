@@ -40,13 +40,58 @@ export type Extracted = {
   facts?: { video: boolean; reviews: boolean };
 };
 
-export async function extractSite(input: string, opts: { maxPages?: number; deep?: boolean } = {}): Promise<Extracted> {
+export type ExtractOptions = { maxPages?: number; deep?: boolean; mode?: 'single' | 'quick' | 'deep'; focus?: 'all' | 'contact'; extra?: string[]; checkout?: boolean };
+
+/** Shopify checkout: add one product to a cart, open the checkout and read the store's contact details there. */
+async function checkoutPages(origin: string): Promise<Page[]> {
+  const jar = new Map<string, string>();
+  const keep = (res: Response) => {
+    const h = res.headers as Headers & { getSetCookie?: () => string[] };
+    const list = h.getSetCookie ? h.getSetCookie() : (res.headers.get('set-cookie') ?? '').split(/,(?=\s*[A-Za-z0-9_-]+=)/);
+    for (const c of list) { const [kv] = c.split(';'); const i = kv?.indexOf('=') ?? -1; if (kv && i > 0) jar.set(kv.slice(0, i).trim(), kv.slice(i + 1).trim()); }
+  };
+  const cookie = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+  const call = async (url: string, init: RequestInit = {}) => {
+    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch(url, { ...init, signal: controller.signal, redirect: 'manual', headers: { 'user-agent': UA, accept: 'text/html,application/json;q=0.9,*/*;q=0.8', cookie: cookie(), ...(init.headers ?? {}) } });
+      keep(res); return res;
+    } finally { clearTimeout(timer); }
+  };
+  const out: Page[] = [];
+  try {
+    const prod = await call(`${origin}/products.json?limit=10`);
+    const products = prod.ok ? ((await prod.json()) as { products?: { variants?: { id: number; available?: boolean }[] }[] }).products ?? [] : [];
+    const variant = products.flatMap(p => p.variants ?? []).find(v => v.available !== false) ?? products[0]?.variants?.[0];
+    if (!variant) return out;
+    await call(`${origin}/cart/add.js`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items: [{ id: variant.id, quantity: 1 }] }) });
+    let url = `${origin}/checkout`;
+    for (let hop = 0; hop < 6; hop++) {
+      const res = await call(url);
+      const loc = res.headers.get('location');
+      if (res.status >= 300 && res.status < 400 && loc) { url = new URL(loc, url).toString(); continue; }
+      out.push({ url: res.url || url, status: res.status, html: res.ok ? (await res.text()).slice(0, 1_500_000) : '' });
+      break;
+    }
+  } catch { /* checkout not reachable */ }
+  return out;
+}
+
+export async function extractSite(input: string, opts: ExtractOptions = {}): Promise<Extracted> {
+  const mode = opts.mode ?? (opts.deep ? 'deep' : 'quick');
   const host = normalizeHost(input);
   const empty: Extracted = { input, site: host, store: '', reachable: false, platform: '', emails: [], phones: [], whatsapp: [], socials: {}, pagesChecked: 0, pagesWithEmail: [], note: '' };
   if (!host || !host.includes('.')) return { ...empty, note: 'That doesn’t look like a website address.' };
 
   let home = await get(`https://${host}`);
   if (home.status !== 200 && !host.startsWith('www.')) { const alt = await get(`https://www.${host}`); if (alt.status === 200) home = alt; }
+  if (home.status !== 200 && home.status !== 0) {
+    // Home page blocked: the policy and contact pages often still open.
+    const base = `https://${host.replace(/^www\./, '')}`;
+    const tries = await Promise.all(['/policies/contact-information', '/policies/privacy-policy', '/pages/contact', '/pages/contact-us'].map(p => get(base + p, 8000)));
+    const ok = tries.find(t => t.status === 200);
+    if (ok) home = { ...ok, url: base + '/' };
+  }
   if (home.status !== 200) return { ...empty, note: home.status === 0 ? 'The website could not be reached (it may be down or the address is wrong).' : `The website answered with error ${home.status}, it may be blocking visitors like us.` };
 
   const origin = new URL(home.url).origin;
@@ -73,7 +118,13 @@ export async function extractSite(input: string, opts: { maxPages?: number; deep
   };
   take(home);
 
-  const queue = [...new Set([...STANDARD.slice(0, 8).map(p => origin + p), ...contactLinks(home.html, origin), ...STANDARD.slice(8).map(p => origin + p)])].filter(u => u !== origin && u !== `${origin}/`).slice(0, opts.maxPages ?? 34);
+  const extra = (opts.extra ?? []).map(p => (p.startsWith('/') ? p : `/${p}`));
+  const links = contactLinks(home.html, origin);
+  const all = opts.focus === 'contact'
+    ? [...extra, ...STANDARD.map(p => origin + p).filter(u => /contact|about|privacy|policies|imprint|impressum|legal|terms|kontakt/.test(u)), ...links]
+    : [...extra.map(p => origin + p), ...STANDARD.slice(0, 8).map(p => origin + p), ...links, ...STANDARD.slice(8).map(p => origin + p)];
+  const limit = mode === 'single' ? 0 : mode === 'deep' ? 40 : (opts.maxPages ?? 15);
+  const queue = [...new Set(all.map(u => (u.startsWith('http') ? u : origin + u)))].filter(u => u !== origin && u !== `${origin}/`).slice(0, limit);
   let checked = 1;
   const ownDomain = new URL(origin).hostname.replace(/^www\./, '');
   const hasOwn = () => [...found.keys()].some(e => e.endsWith(`@${ownDomain}`));
@@ -81,14 +132,16 @@ export async function extractSite(input: string, opts: { maxPages?: number; deep
     const pages = await Promise.all(queue.slice(i, i + 4).map(u => get(u, 8000)));
     pages.forEach(take);
     checked += pages.length;
-    if (hasOwn() && checked >= 9 && !opts.deep) break; // the store's own address found on its key pages: enough
+    if (hasOwn() && checked >= 9 && mode !== 'deep') break; // the store's own address found on its key pages: enough
   }
 
-  // Last try on Shopify: the store's public info file.
-  if (isShopify && found.size === 0) {
-    const meta = await get(`${origin}/meta.json`, 6000);
-    take({ ...meta, html: meta.html.replace(/\\\//g, '/') });
-    checked++;
+  // Checkout: add a product to a cart and read the checkout page (Shopify stores).
+  let checkoutNote = '';
+  if (isShopify && (opts.checkout || (mode === 'deep' && found.size === 0))) {
+    const pages = await checkoutPages(origin);
+    pages.forEach(take);
+    checked += pages.length;
+    checkoutNote = pages.some(p => p.status === 200) ? 'checkout checked' : 'checkout could not be opened';
   }
 
   const emails = rankEmails(found, new URL(origin).hostname);
@@ -99,7 +152,7 @@ export async function extractSite(input: string, opts: { maxPages?: number; deep
       video: /<video\b|cdn\.shopify\.com\/videos|youtube\.com\/embed|player\.vimeo/i.test(home.html),
       reviews: /judge\.?me|loox|yotpo|stamped\.io|okendo|reviews\.io|trustpilot|ali-?reviews|rivyo/i.test(home.html),
     },
-    note: emails.length ? '' : 'No email is published on this website’s public pages. Try its Instagram/Facebook page or the contact form.',
+    note: [emails.length ? '' : 'No email is published on this website’s public pages. Try its Instagram/Facebook page or the contact form.', checkoutNote].filter(Boolean).join(' · '),
   };
 }
 
