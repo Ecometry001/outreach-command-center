@@ -6,6 +6,16 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 type Page = { url: string; status: number; html: string };
 
 async function get(url: string, ms = 9000): Promise<Page> {
+  // Shopify and Cloudflare answer 429/503 when a server asks too fast: wait and try again, a little longer each time.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const r = await getOnce(url, ms);
+    if (r.status !== 429 && r.status !== 503) return r;
+    await new Promise(res => setTimeout(res, 2500 * (attempt + 1) + Math.random() * 1500));
+  }
+  return getOnce(url, ms);
+}
+
+async function getOnce(url: string, ms = 9000): Promise<Page> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
@@ -27,9 +37,10 @@ export type Extracted = {
   input: string; site: string; store: string; reachable: boolean; platform: string;
   emails: ReturnType<typeof rankEmails>; phones: string[]; whatsapp: string[]; socials: Record<string, string>;
   pagesChecked: number; pagesWithEmail: string[]; note: string;
+  facts?: { video: boolean; reviews: boolean };
 };
 
-export async function extractSite(input: string, opts: { maxPages?: number } = {}): Promise<Extracted> {
+export async function extractSite(input: string, opts: { maxPages?: number; deep?: boolean } = {}): Promise<Extracted> {
   const host = normalizeHost(input);
   const empty: Extracted = { input, site: host, store: '', reachable: false, platform: '', emails: [], phones: [], whatsapp: [], socials: {}, pagesChecked: 0, pagesWithEmail: [], note: '' };
   if (!host || !host.includes('.')) return { ...empty, note: 'That doesn’t look like a website address.' };
@@ -62,12 +73,15 @@ export async function extractSite(input: string, opts: { maxPages?: number } = {
   };
   take(home);
 
-  const queue = [...new Set([...contactLinks(home.html, origin), ...STANDARD.map(p => origin + p)])].filter(u => u !== origin && u !== `${origin}/`).slice(0, opts.maxPages ?? 34);
+  const queue = [...new Set([...STANDARD.slice(0, 8).map(p => origin + p), ...contactLinks(home.html, origin), ...STANDARD.slice(8).map(p => origin + p)])].filter(u => u !== origin && u !== `${origin}/`).slice(0, opts.maxPages ?? 34);
   let checked = 1;
-  for (let i = 0; i < queue.length; i += 8) {
-    const pages = await Promise.all(queue.slice(i, i + 8).map(u => get(u, 8000)));
+  const ownDomain = new URL(origin).hostname.replace(/^www\./, '');
+  const hasOwn = () => [...found.keys()].some(e => e.endsWith(`@${ownDomain}`));
+  for (let i = 0; i < queue.length; i += 4) {
+    const pages = await Promise.all(queue.slice(i, i + 4).map(u => get(u, 8000)));
     pages.forEach(take);
     checked += pages.length;
+    if (hasOwn() && checked >= 9 && !opts.deep) break; // the store's own address found on its key pages: enough
   }
 
   // Last try on Shopify: the store's public info file.
@@ -81,6 +95,10 @@ export async function extractSite(input: string, opts: { maxPages?: number } = {
   return {
     input, site: origin, store: title.replace(/\s*[|–-].*$/, '').slice(0, 80), reachable: true, platform: isShopify ? 'Shopify' : '',
     emails, phones: [...phones].slice(0, 8), whatsapp: [...whatsapp], socials, pagesChecked: checked, pagesWithEmail: [...pagesWithEmail],
+    facts: {
+      video: /<video\b|cdn\.shopify\.com\/videos|youtube\.com\/embed|player\.vimeo/i.test(home.html),
+      reviews: /judge\.?me|loox|yotpo|stamped\.io|okendo|reviews\.io|trustpilot|ali-?reviews|rivyo/i.test(home.html),
+    },
     note: emails.length ? '' : 'No email is published on this website’s public pages. Try its Instagram/Facebook page or the contact form.',
   };
 }
