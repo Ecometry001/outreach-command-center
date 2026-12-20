@@ -17,20 +17,30 @@ describe('site scan', () => {
     expect(itemNoun(products)).toBe('rings');
     expect(itemNoun([], { maincategories: '["Apparel & Accessories","Apparel & Accessories / Jewelry"]' })).toBe('jewelry');
   });
-  it('leads with trust when social media is missing', () => {
+  it('names the trust gaps and the pain (version B)', () => {
     const r = analyzeStore({ company: 'Lunavo', homeHtml: '<html lang="en">', products, productHtml: '<img>' });
-    expect(r.line).toContain("couldn't find Lunavo on Instagram, TikTok or Facebook");
-    expect(r.line).toContain("people don't buy from a place they don't trust");
-    expect(r.line).toContain('no customer reviews');
+    expect(r.variant).toBe('B');
+    expect(r.line).toContain('I came across Lunavo');
+    expect(r.line).toContain('no product videos, no reviews showing and no Instagram or TikTok to look you up on');
+    expect(r.line).toContain("2027 growth plan for Lunavo's first 30 days");
   });
-  it('writes a line with the two biggest gaps', () => {
-    const r = analyzeStore({ company: 'Evertavelo', homeHtml: '<a href="https://instagram.com/evertavelo">ig</a>', products, productHtml: '<img>' });
-    expect(r.skip).toBe('');
-    expect(r.line).toContain('Evertavelo');
-    expect(r.line).toContain('Sterling Silver Moonstone Ring Adjustable');
-    expect(r.line).toContain("I can see you're on Instagram, but there's no TikTok linked");
-    expect(r.line).toContain("people don't buy from a place they don't trust");
+  it('leads with ads only when the store is in the Ad Library (version A)', () => {
+    const r = analyzeStore({ company: 'Evertavelo', homeHtml: '<a href="https://instagram.com/evertavelo">ig</a>', products, productHtml: '<img>', fields: { source: 'Meta Ad Library 19 Dec' } });
+    expect(r.variant).toBe('A');
+    expect(r.line).toContain("noticed you're running ads");
+    expect(r.line).toContain('no TikTok');
+    expect(analyzeStore({ company: 'E', homeHtml: '<p>', products }).line).not.toContain('running ads');
   });
+  it('leads with design when the homepage looks unfinished (version C)', () => {
+    const html = '<div id="shopify-section-template--1__main"></div><h2>Talk about your brand</h2>';
+    const r = analyzeStore({ company: 'Bloomora', homeHtml: html, products, productHtml: '<video>' });
+    expect(r.variant).toBe('C');
+    expect(r.line).toContain("placeholder text");
+    expect(r.line).toContain('fresh look for your homepage');
+    const ok = '<div id="shopify-section-template--1__image_banner" class="image-banner"></div><div id="shopify-section-template--1__a"></div><div id="shopify-section-template--1__b"></div>';
+    expect(analyzeStore({ company: 'B', homeHtml: ok, products }).variant).toBe('B');
+  });
+
   it('never uses junk category names or default store names', () => {
     expect(itemNoun([{ title: 'x', handle: 'x', product_type: 'Hot Sales' }])).toBe('products');
     expect(itemNoun([{ title: 'x', handle: 'x', product_type: 'Automatic Watch' }])).toBe('automatic watches');
@@ -53,6 +63,8 @@ describe('normal message', () => {
   it('reads well with or without a store name', async () => {
     const { genericLine } = await import('./site-scan');
     expect(genericLine('', '')).toContain('I came across your store');
+    expect(genericLine('', '')).toContain("your store's first 30 days");
+    expect(genericLine('x', '', true)).toContain('running ads');
     expect(genericLine('lunavo', '')).toContain('I came across Lunavo');
     expect(genericLine('', 'www.orceris.com')).toContain('I came across Orceris');
   });

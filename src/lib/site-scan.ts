@@ -12,7 +12,10 @@ export type ScanInput = {
 export type ScanResult = {
   skip: '' | 'site down' | 'store locked' | 'no products' | 'no website';
   store: string; product: string; item: string; gaps: string[]; line: string;
-  facts: { products: number; video: boolean; instagram: boolean; tiktok: boolean; facebook: boolean; youtube: boolean; reviews: boolean; whatsapp: boolean; blog: boolean };
+  /** A = running ads, B = trust gaps, C = weak design (leads with a fresh homepage). */
+  variant: 'A' | 'B' | 'C' | '';
+  design: string[]; // what looks unfinished on the homepage
+  facts: { products: number; video: boolean; instagram: boolean; tiktok: boolean; facebook: boolean; youtube: boolean; reviews: boolean; whatsapp: boolean; blog: boolean; ads: boolean };
 };
 
 const has = (html: string, re: RegExp) => re.test(html);
@@ -82,8 +85,10 @@ export function analyzeStore(input: ScanInput): ScanResult {
     reviews: has(page, /judge\.?me|loox|yotpo|stamped\.io|okendo|reviews\.io|rivyo|alireviews|ali-reviews|trustpilot|product-reviews|ryviu|kudobuzz|opinew/i) || /review|loox|judge/.test(apps),
     whatsapp: has(home, /wa\.me\/|api\.whatsapp\.com|whatsapp/i),
     blog: has(home, /href="[^"]*\/blogs\/[^"]+"/i),
+    // Only claim ads when we saw them ourselves (store found in the Meta Ad Library).
+    ads: /ad library/i.test(input.fields?.['source'] ?? '') || input.fields?.['running_ads'] === 'yes',
   };
-  const base = { store: storeName(input.company, (input.homeUrl ?? '').replace(/^https?:\/\//, '').replace(/\/.*$/, '')), product: '', item: 'products', gaps: [] as string[], line: '', facts };
+  const base = { store: storeName(input.company, (input.homeUrl ?? '').replace(/^https?:\/\//, '').replace(/\/.*$/, '')), product: '', item: 'products', gaps: [] as string[], line: '', variant: '' as const, design: [] as string[], facts };
   if (input.homeHtml === null) return { ...base, skip: 'site down' };
   if (/\/password\b/.test(input.homeUrl ?? '') || has(home, /template-password|password-page|id="password"[^>]*storefront|Opening soon|enter using password/i)) return { ...base, skip: 'store locked' };
   if (input.products !== null && products.length === 0) return { ...base, skip: 'no products' };
@@ -102,39 +107,63 @@ export function analyzeStore(input: ScanInput): ScanResult {
   if (products.length > 0 && products.length < 6) gaps.push(`only a few products are live so far`);
   if (!facts.blog) gaps.push(`there's no blog pulling in Google traffic`);
 
-  const opener = product
-    ? pick([`I spent a few minutes on ${company} and looked at your ${product}.`, `I was going through ${company} earlier, mainly the ${product}.`, `I checked out ${company} today, especially your ${product}.`], seed)
-    : pick([`I spent a few minutes going through ${company}.`, `I was looking through ${company} earlier today.`], seed);
-  const good = pick(['The store looks clean', 'The product photos look good', 'Nice setup overall'], seed + 'g');
-  const thing = product ? `the ${product}` : `your ${item}`;
+  const design = designGaps(home);
+  const trustGaps = [
+    !facts.video && 'no product videos',
+    !facts.reviews && 'no reviews showing',
+    !facts.instagram && !facts.tiktok ? 'no Instagram or TikTok to look you up on' : !facts.tiktok ? 'no TikTok, where most shoppers discover brands now' : '',
+  ].filter(Boolean) as string[];
+  const variant: 'A' | 'B' | 'C' = facts.ads ? 'A' : design.length ? 'C' : 'B';
+  const line = writeLine(variant, { store: company, product, item, trust: trustGaps, design });
+  return { skip: '', store: company, product, item, gaps, line, variant, design, facts };
+}
 
-  // Trust first: shoppers check a brand's social media before they buy from a store they don't know.
-  const social = [facts.instagram && 'Instagram', facts.tiktok && 'TikTok', facts.facebook && 'Facebook', facts.youtube && 'YouTube'].filter(Boolean) as string[];
-  let trust = '';
-  if (social.length === 0) {
-    trust = `${opener} ${good}, but I couldn't find ${company} on Instagram, TikTok or Facebook anywhere on the site.\n\nThat matters more than it looks. Before buying from a store they don't know, most shoppers look the brand up on social media first. When they can't find it, they start to doubt it, and people don't buy from a place they don't trust.`;
-  } else if (!facts.tiktok) {
-    trust = `${opener} ${good}. I can see you're on ${social.join(' and ')}, but there's no TikTok linked, and that's where most shoppers discover brands like yours now.\n\nShoppers judge a brand by how active and trusted it looks online before they buy, and people don't buy from a place they don't trust.`;
-  } else if (!facts.reviews) {
-    trust = `${opener} ${good}, but there are no customer reviews showing yet.\n\nWithout reviews, a new visitor has no proof that anyone else has bought and loved ${thing}, and people don't buy from a place they don't trust.`;
-  }
-  // One more real gap that hurts trust, if there is one.
-  const extra = !trust ? ''
-    : !facts.reviews && !trust.includes('reviews') ? `On top of that, there are no customer reviews showing yet, so visitors have no proof from other buyers.`
-    : !facts.video ? `And with no video on your product pages, visitors can't really see ${thing} before they decide.`
-    : '';
-  const top = gaps.slice(0, 2);
-  const line = trust
-    ? (extra ? `${trust}\n\n${extra}` : trust)
-    : top.length === 0
-      ? `${opener} ${good}, and I had a couple of ideas to get more buyers to your ${item}.`
-      : `${opener} ${good}, but ${top.length === 2 ? `${top[0]}, and ${top[1]}` : top[0]}.`;
-  return { skip: '', store: company, product, item, gaps, line, facts };
+const list = (xs: string[]) => xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`;
+
+/** What looks unfinished on a homepage: theme placeholder text, no banner at the top, or only a bare product grid. */
+export function designGaps(home: string) {
+  const out: string[] = [];
+  if (!home) return out;
+  if (/Talk about your brand|Image with text|Pair text with an image|Use this text to|Add a tagline|Share information about your brand|Tell your brand'?s story|Your content goes here|Collection title|Example product title|Lorem ipsum/i.test(home)) out.push(`some of the homepage still shows the theme's placeholder text`);
+  const sections = (home.match(/id="shopify-section-template[^"]*"/g) ?? []).length;
+  const banner = /image-banner|slideshow|hero|banner__media|video-section|section-video|full-width-image|image_banner|imagebanner/i.test(home);
+  if (sections > 0 && !banner) out.push(`there's no banner at the top telling visitors who you are`);
+  if (sections > 0 && sections <= 2) out.push(`the homepage is only a simple product grid`);
+  return out;
+}
+
+const NEW_YEAR = `I'm sure you don't want to step into a new year still wondering`;
+
+/** The personal middle of the first email: what we saw, the pain behind it, and the 2027 plan we prepared. */
+export function writeLine(variant: 'A' | 'B' | 'C', v: { store: string; product: string; item: string; trust: string[]; design: string[] }) {
+  const { store, product, item } = v;
+  const missing = v.trust.length ? list(v.trust) : '';
+  if (variant === 'A') return [
+    `I came across ${store} and noticed you're running ads. That tells me you're serious about growing, and also that you've probably been watching the numbers closely.`,
+    `I've seen this pattern with a lot of stores. The ads bring people in, but the store doesn't give them a reason to trust it yet${missing ? `: ${missing}` : ''}. So they browse, hesitate and leave. The clicks keep costing money, the sales don't match, and it's easy to start doubting the ads, the products, or yourself.`,
+    `Most of the time, the problem isn't the product. It's what happens after the click.`,
+    `${NEW_YEAR} why the results aren't coming. So I've already prepared a 2027 growth plan for ${store}'s first 30 days, built around your ${item} and focused on turning the traffic you already pay for into buyers.`,
+  ].join('\n\n');
+  if (variant === 'C') return [
+    `I came across ${store} and took a proper look around${product ? `, especially your ${product}` : ''}. Your products deserve a store that looks as good as they are, and right now the homepage isn't doing them justice: ${v.design.slice(0, 2).join(', and ')}.${v.trust.length ? ` On top of that, I found ${list(v.trust.slice(0, 2))}.` : ''}`,
+    `I've seen this with many store owners. First impressions happen in seconds. When a homepage doesn't look established, visitors don't trust it enough to buy, even when they like the product. So they leave quietly, and you're left wondering why the sales aren't coming.`,
+    `${NEW_YEAR} how to finally see results. So I've already prepared a 2027 growth plan for ${store}'s first 30 days, built around your ${item}, including a fresh look for your homepage, to help you start turning visitors into buyers.`,
+  ].join('\n\n');
+  return [
+    `I came across ${store} and took a proper look around${product ? `, especially your ${product}` : ''}. It's clear you've put real work into your ${item}.`,
+    `I've seen this with many store owners. You build something good, the store goes live, and then the sales don't come the way you expected. Usually it isn't the product. New visitors simply can't find a reason to trust the brand yet${missing ? `: ${missing}` : ''}. So they leave, quietly, and you're left guessing what went wrong.`,
+    `${NEW_YEAR} how to finally see results. So I've already prepared a 2027 growth plan for ${store}'s first 30 days, built around your ${item}, to help you build that trust and start turning visitors into buyers.`,
+  ].join('\n\n');
+
 }
 
 /** Normal message for a store we could not read (site blocked us, timed out, or the scan failed): no store-specific claims. */
-export function genericLine(company: string, host = '') {
+export function genericLine(company: string, host = '', ads = false) {
   const store = company.trim() || host ? storeName(company, host) : 'your store';
-  return `I came across ${store} and had a look at what you're building.\n\nOne thing I keep seeing with online stores is how much buyers rely on trust before they buy. Most shoppers look a brand up on social media and check its reviews first, and people don't buy from a place they don't trust.`;
+  if (ads) return writeLine('A', { store, product: '', item: 'products', trust: [], design: [] });
+  return [
+    `I came across ${store} and had a proper look at what you're building.`,
+    `I've seen this with many store owners. You build something good, the store goes live, and then the sales don't come the way you expected. Usually it isn't the product. New visitors need a reason to trust a brand they don't know yet: product videos, reviews, and a social presence they can check. Without them, they leave quietly, and you're left guessing what went wrong.`,
+    `${NEW_YEAR} how to finally see results. So I've already prepared a 2027 growth plan for ${store}'s first 30 days, built around your products, to help you build that trust and start turning visitors into buyers.`,
+  ].join('\n\n');
 }
-

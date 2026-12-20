@@ -24,7 +24,17 @@ const hostOf = (c: { website?: string | null; email: string }) => {
 
 type Contact = { id: string; user_id: string; list_id: string; company: string; website: string; email: string; custom_fields: Record<string, string> | null };
 
-/** Returns null when the site answered but blocked us (try again later), so we never call a live store "down" by mistake. */
+const BLOCKED = new Set([403, 429, 430, 503]);
+const isAds = (c: { custom_fields: Record<string, string> | null }) => /ad library/i.test(c.custom_fields?.['source'] ?? '');
+
+/** The site through the scraping service, when the store blocks our server. */
+async function viaProxy(url: string): Promise<Got | null> {
+  const { proxied } = await import('./extractor.server');
+  const r = await proxied(url, 12000).catch(() => null);
+  return r ? { status: r.status, text: r.html, url: r.url } : null;
+}
+
+/** Returns { blocked } when the site answered but blocked us (try again later), so we never call a live store "down" by mistake. */
 export async function scanContact(c: Contact) {
   const fields = c.custom_fields ?? {};
   const emailDomain = c.email.split('@')[1] ?? '';
@@ -32,18 +42,26 @@ export async function scanContact(c: Contact) {
   const company = c.company.trim() || host.replace(/^www\./, '').split('.')[0] || '';
   const done = (r: ReturnType<typeof analyzeStore>) => ({ ...r, custom: fieldsFor(fields, r) });
   if (!host) return done({ ...analyzeStore({ company, homeHtml: null, products: null }), skip: 'no website' });
-  let home = await get(`https://${host}`);
-  if (home.status !== 200 && !host.startsWith('www.')) { await sleep(800); const alt = await get(`https://www.${host}`); if (alt.status === 200 || home.status === 0) home = alt; }
-  if (home.status !== 200 && home.status !== 0 && home.status !== 404 && home.status !== 410) { await sleep(1500); home = await get(`https://${host}`); }
+  // Home page and product list at the same time: about twice as fast as one after the other.
+  const guess = get(`https://${host}/products.json?limit=60`, 6000);
+  let home = await get(`https://${host}`, 6000);
+  if (home.status === 0 && !host.startsWith('www.')) home = await get(`https://www.${host}`, 6000);
+  let proxy = false;
+  if (BLOCKED.has(home.status) || home.status === -1) {
+    const p = await viaProxy(`https://${host}`);
+    if (p && p.status === 200) { home = p; proxy = true; }
+  }
   if (home.status === 0 || home.status === 404 || home.status === 410) return done(analyzeStore({ company, homeHtml: null, products: null }));
   if (home.status !== 200) return { blocked: home.status };
+  const base = new URL(home.url.startsWith('http') ? home.url : `https://${host}`).origin;
+  let json = await guess;
+  if (json.status !== 200 && base !== `https://${host}`) json = await get(`${base}/products.json?limit=60`, 6000);
+  if (json.status !== 200 && (BLOCKED.has(json.status) || proxy)) json = (await viaProxy(`${base}/products.json?limit=60`)) ?? json;
   let products: ScanProduct[] | null = null;
-  let productHtml: string | null = null;
-  const base = new URL(home.url).origin;
-  const json = await get(`${base}/products.json?limit=60`, 7000);
   try { products = json.status === 200 ? ((JSON.parse(json.text) as { products?: ScanProduct[] }).products ?? null) : null; } catch { products = null; }
+  let productHtml: string | null = null;
   const first = products?.find(p => p.handle);
-  if (first) { const page = await get(`${base}/products/${first.handle}`, 7000); productHtml = page.status === 200 ? page.text : null; }
+  if (first && !proxy) { const page = await get(`${base}/products/${first.handle}`, 5000); productHtml = page.status === 200 ? page.text : null; }
   return done(analyzeStore({ company, homeHtml: home.text, homeUrl: home.url, products, productHtml, fields }));
 }
 
@@ -58,7 +76,9 @@ function fieldsFor(fields: Record<string, string>, r: ReturnType<typeof analyzeS
       scan_product: r.product,
       scan_item: r.item,
       scan_gaps: r.gaps.join(' | '),
-      scan_facts: r.skip ? '' : `${f.products} products · video ${f.video ? 'yes' : 'no'} · IG ${f.instagram ? 'yes' : 'no'} · TikTok ${f.tiktok ? 'yes' : 'no'} · FB ${f.facebook ? 'yes' : 'no'} · reviews ${f.reviews ? 'yes' : 'no'} · blog ${f.blog ? 'yes' : 'no'}`,
+      scan_facts: r.skip ? '' : `${f.products} products · video ${f.video ? 'yes' : 'no'} · IG ${f.instagram ? 'yes' : 'no'} · TikTok ${f.tiktok ? 'yes' : 'no'} · FB ${f.facebook ? 'yes' : 'no'} · reviews ${f.reviews ? 'yes' : 'no'} · blog ${f.blog ? 'yes' : 'no'} · ads ${f.ads ? 'yes' : 'no'} · design ${r.design.length ? 'weak' : 'ok'}`,
+      scan_variant: r.variant,
+      scan_design: r.design.join(' | '),
       scan_tries: '',
   };
 }
@@ -74,7 +94,7 @@ async function skipListFor(db: SupabaseClient, userId: string, listId: string) {
 }
 
 /** Scans unscanned active contacts. listId = one list (button); null = every list of a campaign that hasn't started yet (background job). */
-export async function scanSites(db: SupabaseClient, opts: { userId?: string; listId?: string | null; budgetMs: number; batch?: number }) {
+export async function scanSites(db: SupabaseClient, opts: { userId?: string; listId?: string | null; budgetMs: number; batch?: number; concurrency?: number }) {
   const seen = new Set<string>();
   const started = Date.now();
   let listIds: string[] = [];
@@ -95,15 +115,21 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
     if (ready) await admin.from('enrollments').update({ due_at: new Date().toISOString() }).eq('contact_id', contactId).eq('status', 'pending').eq('step_position', 0).gt('due_at', soon);
     else await admin.from('enrollments').update({ status: 'stopped', error_message: `Not sent: store skipped by scan (${why || 'no personal line'})` }).eq('contact_id', contactId).eq('status', 'pending').eq('step_position', 0);
   };
-  while (Date.now() - started < opts.budgetMs) {
-    let q = db.from('contacts').select('id,user_id,list_id,company,website,email,custom_fields').in('list_id', listIds).eq('status', 'active').is('custom_fields->>scan_at', null).order('custom_fields->>scan_tries', { ascending: true, nullsFirst: true }).limit((opts.batch ?? 8) + seen.size);
+  // A pool of workers: each picks the next store as soon as it finishes one, so one slow site never holds up the rest.
+  const queue: Contact[] = [];
+  let exhausted = false;
+  let refilling: Promise<void> | null = null;
+  const refill = async () => {
+    let q = db.from('contacts').select('id,user_id,list_id,company,website,email,custom_fields').in('list_id', listIds).eq('status', 'active').is('custom_fields->>scan_at', null).order('custom_fields->>scan_tries', { ascending: true, nullsFirst: true }).limit(80 + seen.size);
     if (opts.userId) q = q.eq('user_id', opts.userId);
     const { data, error } = await q;
     if (error) throw new Error(error.message);
     const rows = ((data ?? []) as Contact[]).filter(r => !seen.has(r.id));
-    if (!rows.length) break;
     rows.forEach(r => seen.add(r.id));
-    await Promise.all(rows.map(async c => {
+    queue.push(...rows);
+    if (!rows.length) exhausted = true;
+  };
+  const handle = async (c: Contact) => {
       try {
         const r = await scanContact(c);
         if ('blocked' in r) {
@@ -112,7 +138,7 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
           const patch: Record<string, unknown> = { custom_fields: custom };
           if (tries >= 3) {
             // Couldn't read the site (it blocks bots or kept timing out): still email them, with the normal message.
-            Object.assign(custom, { scan_at: new Date().toISOString(), scan_skip: '', scan_line: genericLine(c.company ?? '', hostOf(c)), scan_store: storeName(c.company ?? '', hostOf(c)), scan_item: 'products', scan_generic: 'could not read site' });
+            Object.assign(custom, { scan_at: new Date().toISOString(), scan_skip: '', scan_line: genericLine(c.company ?? '', hostOf(c), isAds(c)), scan_variant: isAds(c) ? 'A' : 'B', scan_store: storeName(c.company ?? '', hostOf(c)), scan_item: 'products', scan_generic: 'could not read site' });
           }
           await db.from('contacts').update(patch).eq('id', c.id);
           if (tries >= 3) await release(c.id, true);
@@ -121,7 +147,7 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
         if (r.skip === 'no website') {
           // No website to read: still email them, with the normal message.
           const name = (c.company ?? '').trim() ? storeName(c.company, '') : 'your store';
-          await db.from('contacts').update({ custom_fields: { ...r.custom, scan_skip: '', scan_line: genericLine(c.company ?? '', ''), scan_store: name, scan_item: 'products', scan_generic: 'no website' } }).eq('id', c.id);
+          await db.from('contacts').update({ custom_fields: { ...r.custom, scan_skip: '', scan_line: genericLine(c.company ?? '', '', isAds(c)), scan_variant: isAds(c) ? 'A' : 'B', scan_store: name, scan_item: 'products', scan_generic: 'no website' } }).eq('id', c.id);
           await release(c.id, true);
           scanned++;
           return;
@@ -137,11 +163,22 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
         await release(c.id, !r.skip && !!r.line, r.skip);
         scanned++;
       } catch (e) {
-        await db.from('contacts').update({ custom_fields: { ...(c.custom_fields ?? {}), scan_at: new Date().toISOString(), scan_skip: '', scan_line: genericLine(c.company ?? '', hostOf(c)), scan_store: storeName(c.company ?? '', hostOf(c)), scan_item: 'products', scan_generic: 'scan failed', scan_error: e instanceof Error ? e.message.slice(0, 200) : 'scan failed' } }).eq('id', c.id);
+        await db.from('contacts').update({ custom_fields: { ...(c.custom_fields ?? {}), scan_at: new Date().toISOString(), scan_skip: '', scan_line: genericLine(c.company ?? '', hostOf(c), isAds(c)), scan_variant: isAds(c) ? 'A' : 'B', scan_store: storeName(c.company ?? '', hostOf(c)), scan_item: 'products', scan_generic: 'scan failed', scan_error: e instanceof Error ? e.message.slice(0, 200) : 'scan failed' } }).eq('id', c.id);
         await release(c.id, true);
       }
-    }));
-  }
+  };
+  const stopAt = started + Math.max(5000, opts.budgetMs - 12000); // leave time for the last stores to finish
+  const worker = async () => {
+    while (Date.now() < stopAt) {
+      if (!queue.length) {
+        if (exhausted) return;
+        await (refilling ??= refill().finally(() => { refilling = null; }));
+        continue;
+      }
+      await handle(queue.shift()!);
+    }
+  };
+  await Promise.all(Array.from({ length: opts.concurrency ?? 24 }, worker));
   let rq = db.from('contacts').select('id', { count: 'exact', head: true }).in('list_id', listIds).eq('status', 'active').is('custom_fields->>scan_at', null);
   if (opts.userId) rq = rq.eq('user_id', opts.userId);
   const { count } = await rq;

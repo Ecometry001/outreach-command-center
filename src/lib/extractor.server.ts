@@ -18,12 +18,15 @@ async function scraperKey() {
 }
 const blocked = (s: number) => s === 429 || s === 503 || s === 403 || s === 430;
 
-async function viaProxy(url: string): Promise<Page | null> {
+async function viaProxy(url: string, ms = 60000): Promise<Page | null> {
   const key = await scraperKey();
   if (!key) return null;
-  const r = await getOnce(`https://api.scraperapi.com/?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(url)}&keep_headers=false`, 60000);
+  const r = await getOnce(`https://api.scraperapi.com/?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(url)}&keep_headers=false`, ms);
   return { ...r, url };
 }
+
+/** One request through the scraping service (null when none is set up). Used by the website scanner when a store blocks us. */
+export async function proxied(url: string, ms = 12000) { return viaProxy(url, ms); }
 
 export async function fetchPage(url: string) { return get(url, 15000); }
 
