@@ -97,6 +97,16 @@ export const Route = createFileRoute('/api/ops')({
           catch (e) { return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 }); }
         }
 
+        if (task === 'gmail_inbound') {
+          const q = p as { inbox_id?: string; days?: number };
+          const { data: inbox } = await db.from('inboxes').select('*').eq('id', q.inbox_id ?? '').single();
+          const { data: secret } = await db.from('inbox_secrets').select('app_password').eq('inbox_id', q.inbox_id ?? '').single();
+          if (!inbox || !secret) return Response.json({ error: 'inbox not found' }, { status: 404 });
+          const { gmailInbound } = await import('@/lib/gmail-tidy.server');
+          try { return Response.json({ email: inbox.email, threads: await gmailInbound(inbox.email, secret.app_password, inbox, Math.min(10, q.days ?? 4)) }); }
+          catch (e) { return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 }); }
+        }
+
         if (task === 'import') {
           // Adds contacts to a list (made if missing). Skips addresses already in any list, already emailed, or suppressed.
           const q = p as { list_name?: string; contacts?: { email: string; company?: string; website?: string; custom_fields?: Record<string, string> }[] };
