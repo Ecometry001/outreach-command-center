@@ -25,6 +25,8 @@ const hostOf = (c: { website?: string | null; email: string }) => {
 type Contact = { id: string; user_id: string; list_id: string; company: string; website: string; email: string; custom_fields: Record<string, string> | null };
 
 const BLOCKED = new Set([403, 429, 430, 503]);
+// Shopify/Cloudflare answers for a store that is closed, unpaid or broken (402 payment required, 423 locked, 52x/530 origin down): not worth emailing.
+const DEAD = new Set([402, 404, 410, 423, 521, 523, 525, 526, 530]);
 const isAds = (c: { custom_fields: Record<string, string> | null }) => /ad library/i.test(c.custom_fields?.['source'] ?? '');
 
 /** The site through the scraping service, when the store blocks our server. */
@@ -45,13 +47,13 @@ export async function scanContact(c: Contact) {
   // Home page and product list at the same time: about twice as fast as one after the other.
   const guess = get(`https://${host}/products.json?limit=60`, 6000);
   let home = await get(`https://${host}`, 6000);
-  if (home.status === 0 && !host.startsWith('www.')) home = await get(`https://www.${host}`, 6000);
+  if (home.status !== 200 && !BLOCKED.has(home.status) && home.status !== -1 && !host.startsWith('www.')) { const alt = await get(`https://www.${host}`, 6000); if (alt.status === 200 || home.status === 0) home = alt; }
   let proxy = false;
   if (BLOCKED.has(home.status) || home.status === -1) {
     const p = await viaProxy(`https://${host}`);
     if (p && p.status === 200) { home = p; proxy = true; }
   }
-  if (home.status === 0 || home.status === 404 || home.status === 410) return done(analyzeStore({ company, homeHtml: null, products: null }));
+  if (home.status === 0 || DEAD.has(home.status)) return done(analyzeStore({ company, homeHtml: null, products: null }));
   if (home.status !== 200) return { blocked: home.status };
   const base = new URL(home.url.startsWith('http') ? home.url : `https://${host}`).origin;
   let json = await guess;
