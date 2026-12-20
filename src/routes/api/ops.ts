@@ -97,6 +97,37 @@ export const Route = createFileRoute('/api/ops')({
           catch (e) { return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 }); }
         }
 
+        if (task === 'import') {
+          // Adds contacts to a list (made if missing). Skips addresses already in any list, already emailed, or suppressed.
+          const q = p as { list_name?: string; contacts?: { email: string; company?: string; website?: string; custom_fields?: Record<string, string> }[] };
+          const name = String(q.list_name ?? '').trim();
+          if (!name || !q.contacts?.length) return Response.json({ error: 'list_name and contacts are required' }, { status: 400 });
+          let { data: list } = await db.from('contact_lists').select('id').eq('user_id', OWNER).eq('name', name).maybeSingle();
+          if (!list) list = (await db.from('contact_lists').insert({ user_id: OWNER, name }).select('id').single()).data;
+          if (!list) return Response.json({ error: 'could not make the list' }, { status: 500 });
+          const emails = [...new Set(q.contacts.map(c => c.email.trim().toLowerCase()).filter(e => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(e)))];
+          const known = new Set<string>();
+          for (let i = 0; i < emails.length; i += 200) {
+            const chunk = emails.slice(i, i + 200);
+            const [a, b, c] = await Promise.all([
+              db.from('contacts').select('email').in('email', chunk),
+              db.from('sent_emails').select('recipient').in('recipient', chunk),
+              db.from('suppressions').select('value').in('value', chunk),
+            ]);
+            for (const r of a.data ?? []) known.add(String(r.email).toLowerCase());
+            for (const r of b.data ?? []) known.add(String(r.recipient).toLowerCase());
+            for (const r of c.data ?? []) known.add(String(r.value).toLowerCase());
+          }
+          const seen = new Set<string>();
+          const rows = q.contacts.map(c => ({ ...c, email: c.email.trim().toLowerCase() })).filter(c => emails.includes(c.email) && !known.has(c.email) && !seen.has(c.email) && seen.add(c.email))
+            .map(c => ({ user_id: OWNER, list_id: list!.id, email: c.email, company: c.company ?? '', website: c.website ?? '', custom_fields: c.custom_fields ?? {}, status: 'active' }));
+          for (let i = 0; i < rows.length; i += 200) {
+            const { error } = await db.from('contacts').insert(rows.slice(i, i + 200));
+            if (error) return Response.json({ error: error.message, added: i }, { status: 500 });
+          }
+          return Response.json({ list_id: list.id, added: rows.length, skipped: q.contacts.length - rows.length });
+        }
+
         if (task === 'reverse') {
           const { findSitesForEmail } = await import('@/lib/extractor.server');
           return Response.json(await findSitesForEmail(String((p as { email?: string }).email ?? '')));
