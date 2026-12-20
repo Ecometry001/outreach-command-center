@@ -85,6 +85,9 @@ function fetchRecords(raw: string) {
   return out;
 }
 
+const mimeWords = (s: string) => s.replace(/=\?([^?]+)\?([QB])\?([^?]*)\?=\s*/gi, (_, _cs, enc, txt) => {
+  try { return enc.toUpperCase() === 'B' ? Buffer.from(txt, 'base64').toString('utf8') : Buffer.from(txt.replace(/_/g, ' ').replace(/=([0-9A-F]{2})/gi, (_m: string, h: string) => String.fromCharCode(parseInt(h, 16))), 'latin1').toString('utf8'); } catch { return txt; }
+});
 const decodeQP = (s: string) => s.replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
 function readableText(raw: string) {
   let t = raw;
@@ -113,11 +116,11 @@ export async function gmailInbound(user: string, secret: string, srv: { imap_hos
     for (const r of recs) {
       const thrid = /X-GM-THRID (\d+)/.exec(r.head)?.[1] ?? '';
       const uid = /UID (\d+)/.exec(r.head)?.[1] ?? '';
-      const hdr = r.parts[0] ?? '';
+      const hdr = mimeWords((r.parts.find(x => /^(From|Subject|Date):/i.test(x)) ?? '').replace(/\r?\n[ \t]+/g, ' '));
       const from = /^From:\s*(.*)$/im.exec(hdr)?.[1]?.trim() ?? '';
       const subject = /^Subject:\s*(.*)$/im.exec(hdr)?.[1]?.trim() ?? '';
       const date = /^Date:\s*(.*)$/im.exec(hdr)?.[1]?.trim() ?? '';
-      const text = readableText(r.parts[1] ?? '').slice(0, 900);
+      const text = readableText(r.parts.find(x => !/^(From|Subject|Date):/i.test(x)) ?? '').slice(0, 900);
       const prev = byThread.get(thrid);
       if (!prev || Number(uid) > Number(prev.uid)) byThread.set(thrid, { thrid, uid, from, subject, date, text });
     }
