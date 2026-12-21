@@ -138,3 +138,25 @@ export async function gmailInbound(user: string, secret: string, srv: { imap_hos
     return out;
   } finally { s.close(); }
 }
+
+/** Reads one message of a thread in chunks: the newest message from `sender` (or newest overall). Returns size and a base64 slice. */
+export async function gmailRawChunk(user: string, secret: string, srv: { imap_host?: string; imap_port?: number }, thrid: string, sender: string, offset = 0, len = 4000000) {
+  const s = session(srv.imap_host || 'imap.gmail.com', srv.imap_port || 993);
+  try {
+    await s.ready();
+    await s.cmd(`LOGIN ${q(user)} ${q(secret)}`);
+    const list = await s.cmd('LIST "" "*"');
+    const all = /\\All[^\r\n]*"([^"]+)"\r\n/.exec(list)?.[1] ?? '[Gmail]/All Mail';
+    await s.cmd(`SELECT ${q(all)}`);
+    if (!/^\d+$/.test(thrid)) throw new Error('bad thread id');
+    const crit = sender ? `X-GM-THRID ${thrid} FROM ${q(sender)}` : `X-GM-THRID ${thrid}`;
+    const u = uids(await s.cmd(`UID SEARCH ${crit}`)).map(Number).sort((a, b) => a - b);
+    const uid = u.at(-1);
+    if (!uid) return { uid: null, size: 0, data: '' };
+    const sz = Number(/RFC822\.SIZE (\d+)/.exec(await s.cmd(`UID FETCH ${uid} (RFC822.SIZE)`))?.[1] ?? 0);
+    const r = await s.cmd(`UID FETCH ${uid} (BODY.PEEK[]<${Math.max(0, offset)}.${Math.min(len, 6000000)}>)`);
+    const m = /BODY\[\]<\d+> \{(\d+)\}\r\n/.exec(r);
+    const data = m ? r.substr(m.index + m[0].length, Number(m[1])) : '';
+    return { uid, size: sz, data: Buffer.from(data, 'latin1').toString('base64') };
+  } finally { s.close(); }
+}

@@ -97,6 +97,16 @@ export const Route = createFileRoute('/api/ops')({
           catch (e) { return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 }); }
         }
 
+        if (task === 'raw_chunk') {
+          const q = p as { inbox_id?: string; thrid?: string; sender?: string; offset?: number; len?: number };
+          const { data: inbox } = await db.from('inboxes').select('*').eq('id', q.inbox_id ?? '').single();
+          const { data: secret } = await db.from('inbox_secrets').select('app_password').eq('inbox_id', q.inbox_id ?? '').single();
+          if (!inbox || !secret) return Response.json({ error: 'inbox not found' }, { status: 404 });
+          const { gmailRawChunk } = await import('@/lib/gmail-tidy.server');
+          try { return Response.json(await gmailRawChunk(inbox.email, secret.app_password, inbox, String(q.thrid ?? ''), String(q.sender ?? ''), q.offset ?? 0, q.len ?? 4000000)); }
+          catch (e) { return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 }); }
+        }
+
         if (task === 'gmail_inbound') {
           const q = p as { inbox_id?: string; days?: number };
           const { data: inbox } = await db.from('inboxes').select('*').eq('id', q.inbox_id ?? '').single();
