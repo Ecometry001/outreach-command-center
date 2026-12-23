@@ -58,7 +58,7 @@ function Page() {
         {running ? <>
           <div className="field-heading"><Radar size={15} /> Searching: {running.niche}, {countryName(running.country)}</div>
           <p style={{ fontSize: 22, margin: '8px 0' }}><strong>{running.found}</strong> of {running.target} leads found</p>
-          <progress value={running.found} max={running.target} aria-label="Leads found" style={{ width: '100%', height: 10, accentColor: 'var(--primary)' }} />
+          <div role="progressbar" aria-label="Leads found" aria-valuenow={running.found} aria-valuemin={0} aria-valuemax={running.target} style={{ height: 10, borderRadius: 5, background: 'var(--muted)', overflow: 'hidden', margin: '8px 0' }}><div style={{ height: '100%', width: `${(100 * running.found) / running.target}%`, background: 'var(--primary)', transition: 'width .4s' }} /></div>
           <p className="variable-help" aria-live="polite">{running.note || `${running.checked} stores checked so far. You can leave this page: the search carries on, just slower.`}</p>
           <button className="button secondary" disabled={busy} onClick={async () => { await run(() => stopSearch({ data: { id: running.id } }), 'Search stopped'); await query.invalidateQueries({ queryKey: KEY }); }}><Square size={13} />Stop and keep what was found</button>
         </> : <form onSubmit={start}>
