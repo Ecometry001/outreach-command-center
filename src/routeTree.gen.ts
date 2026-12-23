@@ -20,6 +20,7 @@ import { Route as AuthenticatedCampaignsRouteImport } from './routes/_authentica
 import { Route as AuthenticatedConnectAiRouteImport } from './routes/_authenticated/connect-ai'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedExtractorRouteImport } from './routes/_authenticated/extractor'
+import { Route as AuthenticatedFindLeadsRouteImport } from './routes/_authenticated/find-leads'
 import { Route as AuthenticatedInboxesRouteImport } from './routes/_authenticated/inboxes'
 import { Route as AuthenticatedListsRouteImport } from './routes/_authenticated/lists'
 import { Route as AuthenticatedMailboxRouteImport } from './routes/_authenticated/mailbox'
@@ -90,6 +91,11 @@ const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
 const AuthenticatedExtractorRoute = AuthenticatedExtractorRouteImport.update({
   id: '/extractor',
   path: '/extractor',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedFindLeadsRoute = AuthenticatedFindLeadsRouteImport.update({
+  id: '/find-leads',
+  path: '/find-leads',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedInboxesRoute = AuthenticatedInboxesRouteImport.update({
@@ -181,6 +187,7 @@ export interface FileRoutesByFullPath {
   '/connect-ai': typeof AuthenticatedConnectAiRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/extractor': typeof AuthenticatedExtractorRoute
+  '/find-leads': typeof AuthenticatedFindLeadsRoute
   '/inboxes': typeof AuthenticatedInboxesRoute
   '/lists': typeof AuthenticatedListsRoute
   '/mailbox': typeof AuthenticatedMailboxRoute
@@ -208,6 +215,7 @@ export interface FileRoutesByTo {
   '/connect-ai': typeof AuthenticatedConnectAiRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/extractor': typeof AuthenticatedExtractorRoute
+  '/find-leads': typeof AuthenticatedFindLeadsRoute
   '/inboxes': typeof AuthenticatedInboxesRoute
   '/lists': typeof AuthenticatedListsRoute
   '/mailbox': typeof AuthenticatedMailboxRoute
@@ -237,6 +245,7 @@ export interface FileRoutesById {
   '/_authenticated/connect-ai': typeof AuthenticatedConnectAiRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/extractor': typeof AuthenticatedExtractorRoute
+  '/_authenticated/find-leads': typeof AuthenticatedFindLeadsRoute
   '/_authenticated/inboxes': typeof AuthenticatedInboxesRoute
   '/_authenticated/lists': typeof AuthenticatedListsRoute
   '/_authenticated/mailbox': typeof AuthenticatedMailboxRoute
@@ -266,6 +275,7 @@ export interface FileRouteTypes {
     | '/connect-ai'
     | '/dashboard'
     | '/extractor'
+    | '/find-leads'
     | '/inboxes'
     | '/lists'
     | '/mailbox'
@@ -293,6 +303,7 @@ export interface FileRouteTypes {
     | '/connect-ai'
     | '/dashboard'
     | '/extractor'
+    | '/find-leads'
     | '/inboxes'
     | '/lists'
     | '/mailbox'
@@ -321,6 +332,7 @@ export interface FileRouteTypes {
     | '/_authenticated/connect-ai'
     | '/_authenticated/dashboard'
     | '/_authenticated/extractor'
+    | '/_authenticated/find-leads'
     | '/_authenticated/inboxes'
     | '/_authenticated/lists'
     | '/_authenticated/mailbox'
@@ -432,6 +444,13 @@ declare module '@tanstack/react-router' {
       path: '/extractor'
       fullPath: '/extractor'
       preLoaderRoute: typeof AuthenticatedExtractorRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/find-leads': {
+      id: '/_authenticated/find-leads'
+      path: '/find-leads'
+      fullPath: '/find-leads'
+      preLoaderRoute: typeof AuthenticatedFindLeadsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/inboxes': {
@@ -547,6 +566,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedConnectAiRoute: typeof AuthenticatedConnectAiRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedExtractorRoute: typeof AuthenticatedExtractorRoute
+  AuthenticatedFindLeadsRoute: typeof AuthenticatedFindLeadsRoute
   AuthenticatedInboxesRoute: typeof AuthenticatedInboxesRoute
   AuthenticatedListsRoute: typeof AuthenticatedListsRoute
   AuthenticatedMailboxRoute: typeof AuthenticatedMailboxRoute
@@ -560,6 +580,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedConnectAiRoute: AuthenticatedConnectAiRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedExtractorRoute: AuthenticatedExtractorRoute,
+  AuthenticatedFindLeadsRoute: AuthenticatedFindLeadsRoute,
   AuthenticatedInboxesRoute: AuthenticatedInboxesRoute,
   AuthenticatedListsRoute: AuthenticatedListsRoute,
   AuthenticatedMailboxRoute: AuthenticatedMailboxRoute,
