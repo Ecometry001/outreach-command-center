@@ -5,9 +5,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabaseAdmin } from '@/integrations/supabase/client.server';
 
 const GATEWAY = 'https://ai.gateway.lovable.dev/v1/chat/completions';
-const MODEL = 'google/gemini-2.5-flash';
+// Newest first. If a model has been retired (404), the next one is tried.
+const MODELS = ['google/gemini-3.8-flash', 'google/gemini-3.7-flash', 'google/gemini-2.5-flash'];
 const GOOGLE = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
-const GOOGLE_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const GOOGLE_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
 type Message = { role: 'system' | 'user' | 'assistant'; content: string };
 
@@ -31,22 +32,26 @@ const answer = async (res: Response) => ((await res.json()) as { choices?: { mes
 export async function ask(messages: Message[], temperature = 0.7): Promise<string> {
   const lovable = process.env['LOVABLE_API_KEY'];
   if (lovable && Date.now() > lovableOutUntil) {
-    const res = await fetch(GATEWAY, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${lovable}` }, body: JSON.stringify({ model: MODEL, messages, temperature }) });
-    if (res.ok) return answer(res);
-    if (res.status === 429) throw new Error('AI is busy right now. Please try again in a minute.');
-    if (res.status !== 402) throw new Error(`AI request failed (${res.status}).`);
-    lovableOutUntil = Date.now() + 10 * 60_000; // allowance used up: use the Google key for the next 10 minutes, then try Lovable again
+    for (const model of MODELS) {
+      const res = await fetch(GATEWAY, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${lovable}` }, body: JSON.stringify({ model, messages, temperature }) });
+      if (res.ok) return answer(res);
+      if (res.status === 429) throw new Error('AI is busy right now. Please try again in a minute.');
+      if (res.status === 402) { lovableOutUntil = Date.now() + 10 * 60_000; break; } // allowance used up: use the Google key for the next 10 minutes, then try Lovable again
+      if (res.status !== 404 && res.status !== 400) throw new Error(`AI request failed (${res.status}).`);
+    }
   }
   const key = await googleKey();
   if (!key) throw new Error('AI usage limit reached on your Lovable plan. Add a free Google AI key in Settings to keep AI features working.');
+  let retired = 0;
   for (const model of GOOGLE_MODELS) {
     const res = await fetch(GOOGLE, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ model, messages, temperature }) });
     if (res.ok) return answer(res);
+    if (res.status === 404) { retired++; continue; } // retired, or not offered to this key: try the next one
     if (res.status === 429 || res.status === 503) continue; // that model is at its free limit: try the lighter one
     if (res.status === 400 || res.status === 401 || res.status === 403) throw new Error('Your Google AI key was rejected. Check it in Settings (it should start with "AIza").');
     throw new Error(`AI request failed (${res.status}).`);
   }
-  throw new Error('AI is busy right now. Please try again in a minute.');
+  throw new Error(retired === GOOGLE_MODELS.length ? 'The AI models this app uses are no longer offered. The app needs an update.' : 'AI is busy right now. Please try again in a minute.');
 }
 
 export async function askJson<T>(messages: Message[], temperature = 0.3): Promise<T> {
