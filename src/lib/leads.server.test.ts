@@ -20,7 +20,7 @@ function table(name: string) {
   return q;
 }
 vi.mock('@/integrations/supabase/client.server', () => ({ supabaseAdmin: { from: table } }));
-import { advanceSearch } from './leads.server';
+import { advanceSearch, pace } from './leads.server';
 
 const names = ['gold', 'rose', 'dup', 'stop', 'uk', 'mugs', 'nomail', 'app', 'extra'];
 const line = (n: string) => `com,myshopify,${n})/ 2026 ${JSON.stringify({ url: `https://${n}.myshopify.com/products/earrings`, status: '301', redirect: `https://${n}.com/products/earrings` })}`;
@@ -28,8 +28,9 @@ const gz = gzipSync(names.map(line).join('\n'));
 const idx = Array.from({ length: 400 }, (_, i) => `${i < 200 ? 'com,aaa' : 'com,zzz'}${String(i).padStart(4, '0')})/ 2026\tcdx-00001.gz\t${i}\t9\t${i}`);
 idx.splice(200, 0, `com,myshopify,a)/ 2026\tcdx-00110.gz\t100\t${gz.length}\t1`);
 const cluster = idx.join('\n');
-let block = false;
+let block = false, flaky = false;
 beforeEach(() => {
+  pace.gapMs = 1;
   block = false;
   for (const k of Object.keys(db)) delete db[k];
   db['lead_searches'] = [{ id: 's', user_id: 'u', list_id: 'l', keywords: ['earring'], country: 'US', target: 10, found: 0, checked: 0, blocked: 0, state: {}, status: 'running', locked_until: '2020' }];
@@ -37,8 +38,9 @@ beforeEach(() => {
   db['suppressions'] = [{ user_id: 'u', value: 'hi@stop.com' }];
   vi.stubGlobal('fetch', async (url: string, init?: { headers?: Record<string, string> }) => {
     const u = new URL(url), site = u.hostname.replace('.com', '');
-    if (u.hostname === 'index.commoncrawl.org') return Response.json([{ id: 'CC-NEW' }]);
     if (u.hostname === 'data.commoncrawl.org') {
+      if (u.pathname.endsWith('index.html')) return new Response('<a>CC-MAIN-2026-47</a> <a>CC-MAIN-2026-51</a> <a>CC-MAIN-2025-08</a>');
+      if (flaky && u.pathname.endsWith('.gz')) { flaky = false; throw new Error('timeout'); }
       const [a, b] = init!.headers!['range']!.replace('bytes=', '').split('-').map(Number) as [number, number];
       if (u.pathname.endsWith('cluster.idx')) return new Response(cluster.slice(a, b + 1), { status: 206, headers: { 'content-range': `bytes ${a}-${b}/${cluster.length}` } });
       expect([a, b]).toEqual([100, 99 + gz.length]);
@@ -59,7 +61,7 @@ describe('a search', () => {
     const s = db['lead_searches']![0]!;
     expect(db['contacts']!.filter(c => c['list_id'] === 'l').map(c => c['email']).sort()).toEqual(['hi@extra.com', 'hi@gold.com', 'hi@rose.com']);
     expect(s).toMatchObject({ status: 'done', found: 3, checked: 9 });
-    expect(db['lead_source']![0]).toMatchObject({ id: 'CC-NEW', blocks: [['cdx-00110.gz', 100, gz.length]] });
+    expect(db['lead_source']![0]).toMatchObject({ id: 'CC-MAIN-2026-51', blocks: [['cdx-00110.gz', 100, gz.length]] });
   });
   it('never goes past the number asked for', async () => {
     db['lead_searches']![0]!['target'] = 2;
@@ -72,5 +74,14 @@ describe('a search', () => {
     Object.assign(db['lead_searches']![0]!, { locked_until: '2020', status: 'stopped' }); await advanceSearch('s', 5000);
     expect(db['contacts']).toHaveLength(1);
   });
-  it('counts stores that refuse us', async () => { block = true; await advanceSearch('s', 5000); expect(db['lead_searches']![0]).toMatchObject({ found: 0, blocked: 9 }); });
+  it('tries again when a read fails', async () => { flaky = true; await advanceSearch('s', 5000); expect(db['lead_searches']![0]).toMatchObject({ status: 'done', found: 3 }); });
+  it('pauses when asked to slow down, then carries on without losing a store', async () => {
+    block = true; await advanceSearch('s', 5000);
+    const s = db['lead_searches']![0]!;
+    expect(s).toMatchObject({ found: 0, checked: 0, status: 'running' });
+    expect(Date.parse(String(s['locked_until']))).toBeGreaterThan(Date.now() + 20_000);
+    expect((s['state'] as { queue: unknown[] }).queue).toHaveLength(9);
+    block = false; s['locked_until'] = '2020'; await advanceSearch('s', 5000);
+    expect(s).toMatchObject({ status: 'done', found: 3, checked: 9 });
+  });
 });
