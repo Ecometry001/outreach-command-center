@@ -42,10 +42,12 @@ export async function sendAlert(userId: string, title: string, text: string) {
 const LABEL: Record<string, string | null> = { interested: 'interested', question: 'follow up later', not_interested: 'not interested', unsubscribe: 'not interested' };
 
 /** Sorts new replies with AI, stops contacts who asked to unsubscribe, and alerts on hot leads. */
-export async function runAiTriage(limit = 15) {
+export async function runAiTriage(limit = 15, budgetMs = 15_000) {
   const log: string[] = [];
+  const end = Date.now() + budgetMs; // the rest waits for the next run, so sending is never held up
   const { data: replies } = await admin.from('replies').select('id,user_id,inbox_id,contact_id,from_email,subject,body,label,received_at').is('ai_category', null).order('received_at', { ascending: false }).limit(limit); // newest first, so fresh replies are sorted within a minute
   for (const r of (replies ?? []) as { id: string; user_id: string; contact_id: string | null; from_email: string; subject: string; body: string; label: string | null; received_at: string }[]) {
+    if (Date.now() > end) break;
     let result;
     try { result = await classifyReply(r.subject, r.body); } catch (e) { log.push(`AI triage paused: ${e instanceof Error ? e.message : e}`); break; }
     await admin.from('replies').update({ ai_category: result.category, ai_summary: result.summary, ...(r.label ? {} : { label: LABEL[result.category] ?? null }) }).eq('id', r.id);

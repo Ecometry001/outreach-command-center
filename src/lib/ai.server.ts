@@ -6,7 +6,7 @@ import { supabaseAdmin } from '@/integrations/supabase/client.server';
 
 const GATEWAY = 'https://ai.gateway.lovable.dev/v1/chat/completions';
 // Newest first. If a model has been retired (404), the next one is tried.
-const MODELS = ['google/gemini-3.8-flash', 'google/gemini-3.7-flash', 'google/gemini-2.5-flash'];
+const MODELS = ['google/gemini-3.8-flash', 'google/gemini-3.5-flash-lite', 'google/gemini-3.7-flash', 'google/gemini-2.5-flash'];
 const GOOGLE = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 const GOOGLE_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
@@ -29,11 +29,19 @@ async function googleKey() {
 
 const answer = async (res: Response) => ((await res.json()) as { choices?: { message?: { content?: string } }[] }).choices?.[0]?.message?.content?.trim() ?? '';
 
-export async function ask(messages: Message[], temperature = 0.7): Promise<string> {
+/** Quick sorting jobs use the light models first. No single request may take longer than this, so background jobs never pile up. */
+const FAST = (models: string[]) => [...models].sort((a, b) => Number(b.includes('lite')) - Number(a.includes('lite')));
+async function post(url: string, key: string, model: string, messages: Message[], temperature: number, waitMs: number) {
+  try {
+    return await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ model, messages, temperature }), signal: AbortSignal.timeout(waitMs) });
+  } catch { throw new Error('AI is busy right now. Please try again in a minute.'); }
+}
+
+export async function ask(messages: Message[], temperature = 0.7, fast = false): Promise<string> {
   const lovable = process.env['LOVABLE_API_KEY'];
   if (lovable && Date.now() > lovableOutUntil) {
-    for (const model of MODELS) {
-      const res = await fetch(GATEWAY, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${lovable}` }, body: JSON.stringify({ model, messages, temperature }) });
+    for (const model of fast ? FAST(MODELS) : MODELS) {
+      const res = await post(GATEWAY, lovable, model, messages, temperature, fast ? 15_000 : 30_000);
       if (res.ok) return answer(res);
       if (res.status === 429) throw new Error('AI is busy right now. Please try again in a minute.');
       if (res.status === 402) { lovableOutUntil = Date.now() + 10 * 60_000; break; } // allowance used up: use the Google key for the next 10 minutes, then try Lovable again
@@ -43,8 +51,8 @@ export async function ask(messages: Message[], temperature = 0.7): Promise<strin
   const key = await googleKey();
   if (!key) throw new Error('AI usage limit reached on your Lovable plan. Add a free Google AI key in Settings to keep AI features working.');
   let retired = 0;
-  for (const model of GOOGLE_MODELS) {
-    const res = await fetch(GOOGLE, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ model, messages, temperature }) });
+  for (const model of fast ? FAST(GOOGLE_MODELS) : GOOGLE_MODELS) {
+    const res = await post(GOOGLE, key, model, messages, temperature, fast ? 15_000 : 30_000);
     if (res.ok) return answer(res);
     if (res.status === 404) { retired++; continue; } // retired, or not offered to this key: try the next one
     if (res.status === 429 || res.status === 503) continue; // that model is at its free limit: try the lighter one
@@ -54,8 +62,8 @@ export async function ask(messages: Message[], temperature = 0.7): Promise<strin
   throw new Error(retired === GOOGLE_MODELS.length ? 'The AI models this app uses are no longer offered. The app needs an update.' : 'AI is busy right now. Please try again in a minute.');
 }
 
-export async function askJson<T>(messages: Message[], temperature = 0.3): Promise<T> {
-  const text = await ask(messages, temperature);
+export async function askJson<T>(messages: Message[], temperature = 0.3, fast = false): Promise<T> {
+  const text = await ask(messages, temperature, fast);
   const match = text.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
   if (!match) throw new Error('AI returned an unexpected answer.');
   return JSON.parse(match[0]) as T;
@@ -70,7 +78,7 @@ export async function classifyReply(subject: string, body: string) {
     { role: 'system', content: `You sort replies to cold sales emails. Answer only with JSON: {"category": one of ${REPLY_CATEGORIES.join(', ')}, "summary": "max 15 words"}.
 interested = wants to talk, asks for price/call/details positively. question = asks something but not clearly interested. not_interested = declines. unsubscribe = asks to stop/remove/no more emails. out_of_office = automatic away message. wrong_person = not the right contact or refers someone else.` },
     { role: 'user', content: `Subject: ${subject}\n\n${body.slice(0, 4000)}` },
-  ]);
+  ], 0.3, true);
   const category = (REPLY_CATEGORIES as readonly string[]).includes(result.category) ? (result.category as ReplyCategory) : 'other';
   return { category, summary: String(result.summary ?? '').slice(0, 200) };
 }

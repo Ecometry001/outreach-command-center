@@ -67,7 +67,7 @@ async function analyze(budgetEnd: number, log: string[], userId?: string) {
           { role: 'system', content: `You review an email conversation between ME (a freelancer who redesigns online stores, makes product videos and improves e-commerce sites) and THEM. Decide what THEM is right now. Answer only JSON: {"status": one of ${LEAD_STATUSES.join(', ')}, "summary": "max 18 words: who they are and where things stand"}.
 interested = they showed real interest (asked for price, demo, call, sample, details, said yes/maybe/later) and no deal has closed. question = they asked something and might buy. not_interested = they declined or asked to stop. closed = the work is agreed/paid/done, or the conversation clearly ended. neutral = a real person but no buying signal. ignore = automated mail, newsletters, notifications, receipts, spam, or personal mail unrelated to selling.` },
           { role: 'user', content: `My offer: ${(await settings(c.user_id)).offer || 'website redesigns and product videos for online stores'}\nSubject: ${base.subject}\n\n${transcript(messages)}` },
-        ]);
+        ], 0.3, true);
         status = (LEAD_STATUSES as readonly string[]).includes(r.status) ? r.status : 'neutral';
         summary = String(r.summary ?? '').slice(0, 240);
       } catch (e) {
