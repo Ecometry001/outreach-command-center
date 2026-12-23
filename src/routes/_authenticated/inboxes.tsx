@@ -21,7 +21,7 @@ function Page() {
   const [editing, setEditing] = useState<Inbox | 'new' | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
   const [testMail, setTestMail] = useState<string | 'any' | null>(null);
-  const sentToday = (id: string) => data.sent.filter(s => s.inbox_id === id && new Date(s.sent_at).toDateString() === new Date().toDateString()).length;
+  const sentToday = (id: string) => data.overview?.inbox_sent?.[id] ?? 0;
 
   async function test(id: string) {
     setTesting(id);

@@ -87,9 +87,9 @@ function Page() {
       </section>
 
       <section className="panel content-panel">
-        <div className="settings-row"><div><strong>Run now</strong><p>Send anything that is due and check all inboxes for replies right away. (This also runs automatically every few seconds.)</p></div>
-          <button className="button primary" disabled={busy} onClick={() => run(() => runEngineNow(), r => [...r.sent, ...r.replies].join(' · ') || 'Nothing due right now.')}><RefreshCw size={15} />{busy ? 'Working…' : 'Run now'}</button></div>
-        <div className="settings-row"><div><strong>Sign out</strong><p>You are the only owner of this workspace.</p></div>
+        <div className="settings-row"><div><strong>Check for replies</strong><p>Check your inboxes for replies right away. This never sends any campaign email.</p></div>
+          <button className="button primary" disabled={busy} onClick={() => run(() => runEngineNow(), r => [...r.sent, ...r.replies].join(' · ') || 'No inboxes to check.')}><RefreshCw size={15} />{busy ? 'Checking…' : 'Check now'}</button></div>
+        <div className="settings-row"><div><strong>Sign out</strong><p>This workspace is private to your account.</p></div>
           <button className="button secondary" onClick={async () => { query.clear(); await supabase.auth.signOut(); await navigate({ to: '/auth', replace: true }); }}><LogOut size={15} />Sign out</button></div>
       </section>
 
