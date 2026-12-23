@@ -16,6 +16,8 @@ import { Toaster } from "sonner";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
+const openedFromReset = typeof window !== 'undefined' && /[#&]type=recovery(&|$)/.test(window.location.hash);
+
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -131,6 +133,8 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
+  // A password-reset link must always end on the page that lets the person choose a new password.
+  useEffect(() => { if (openedFromReset && window.location.pathname !== '/reset-password') void router.navigate({ to: '/reset-password', replace: true }); }, [router]);
   useEffect(() => { const { data } = supabase.auth.onAuthStateChange((event) => { if (!["SIGNED_IN", "SIGNED_OUT", "USER_UPDATED"].includes(event)) return; router.invalidate(); if(event !== "SIGNED_OUT") queryClient.invalidateQueries(); }); return () => data.subscription.unsubscribe(); }, [router, queryClient]);
 
   return (
