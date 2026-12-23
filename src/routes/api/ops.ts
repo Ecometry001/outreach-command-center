@@ -29,22 +29,24 @@ export const Route = createFileRoute('/api/ops')({
         const p = (await request.json().catch(() => ({}))) as Body;
         const task = p.task ?? 'replies';
 
-        const { data: inboxRows } = await db.from('inboxes').select('id,email,active,status,paused_reason,limit_paused_until,daily_limit');
+        const { data: inboxRows } = await db.from('inboxes').select('id,email,active,status,paused_reason,limit_paused_until,daily_limit').eq('user_id', OWNER);
         const inboxes = inboxRows ?? [];
+        // This key belongs to the site owner: other accounts' inboxes and mail are never reachable with it.
+        if (p.inbox_id && !inboxes.some(i => i.id === p.inbox_id)) return Response.json({ error: 'inbox not found' }, { status: 404 });
         const ours = new Set(inboxes.map(i => String(i.email).toLowerCase()));
 
         if (task === 'replies') {
           const since = p.since ?? new Date(Date.now() - 6 * 3600_000).toISOString();
           const { data: msgs, error } = await db.from('mailbox_messages')
             .select('inbox_id,thread_key,from_email,from_name,subject,body,snippet,sent_at')
-            .gt('sent_at', since).order('sent_at', { ascending: false }).limit(1000);
+            .eq('user_id', OWNER).gt('sent_at', since).order('sent_at', { ascending: false }).limit(1000);
           if (error) return Response.json({ error: error.message }, { status: 500 });
           const inbound = (msgs ?? []).filter(m => m.from_email && !ours.has(String(m.from_email).toLowerCase()) && !/mailer-daemon|postmaster|noreply|no-reply/i.test(m.from_email));
           const domains = [...new Set(inbound.map(m => String(m.from_email).toLowerCase().split('@')[1] ?? '').filter(Boolean))];
           const contacted = new Set<string>();
           for (let i = 0; i < domains.length; i += 40) {
             const chunk = domains.slice(i, i + 40);
-            const { data } = await db.from('sent_emails').select('recipient').or(chunk.map(d => `recipient.ilike.%@${d}`).join(',')).limit(2000);
+            const { data } = await db.from('sent_emails').select('recipient').eq('user_id', OWNER).or(chunk.map(d => `recipient.ilike.%@${d}`).join(',')).limit(2000);
             for (const r of data ?? []) contacted.add(String(r.recipient).toLowerCase().split('@')[1] ?? '');
           }
           const out = inbound.filter(m => contacted.has(String(m.from_email).toLowerCase().split("@")[1] ?? "")).map(m => {
@@ -72,7 +74,7 @@ export const Route = createFileRoute('/api/ops')({
         }
 
         if (task === 'status') {
-          const { data } = await db.from('mailbox_leads').select('counterpart,thread_key,last_outbound_at,error,send_now').in('thread_key', p.thread_keys ?? []);
+          const { data } = await db.from('mailbox_leads').select('counterpart,thread_key,last_outbound_at,error,send_now').eq('user_id', OWNER).in('thread_key', p.thread_keys ?? []);
           return Response.json({ leads: data ?? [] });
         }
 
@@ -130,9 +132,9 @@ export const Route = createFileRoute('/api/ops')({
           for (let i = 0; i < emails.length; i += 200) {
             const chunk = emails.slice(i, i + 200);
             const [a, b, c] = await Promise.all([
-              db.from('contacts').select('email').in('email', chunk),
-              db.from('sent_emails').select('recipient').in('recipient', chunk),
-              db.from('suppressions').select('value').in('value', chunk),
+              db.from('contacts').select('email').eq('user_id', OWNER).in('email', chunk),
+              db.from('sent_emails').select('recipient').eq('user_id', OWNER).in('recipient', chunk),
+              db.from('suppressions').select('value').eq('user_id', OWNER).in('value', chunk),
             ]);
             for (const r of a.data ?? []) known.add(String(r.email).toLowerCase());
             for (const r of b.data ?? []) known.add(String(r.recipient).toLowerCase());
