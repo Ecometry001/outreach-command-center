@@ -34,7 +34,7 @@ export const Route = createFileRoute('/api/engine')({
         }
         if (task === 'leads') {
           const { runLeadFollowups } = await import('@/lib/followups.server');
-          return Response.json({ leads: await runLeadFollowups(40000).catch((e: unknown) => [`follow-up error: ${e instanceof Error ? e.message : e}`]) });
+          return Response.json({ leads: await runLeadFollowups(28000).catch((e: unknown) => [`follow-up error: ${e instanceof Error ? e.message : e}`]) });
         }
         if (task === 'warmup') return Response.json({ warmup: await runWarmup(40000).catch((e: unknown) => [`warm-up error: ${e instanceof Error ? e.message : e}`]) });
         const sent = task === 'replies' ? [] : await runScheduler(task === 'send' ? 40000 : 20000).catch((e: unknown) => [`scheduler error: ${e instanceof Error ? e.message : e}`]);
