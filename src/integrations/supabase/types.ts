@@ -14,6 +14,25 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_usage: {
+        Row: {
+          day: string
+          used: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          day: string
+          used?: number
+          user_id: string
+        }
+        Update: {
+          day?: string
+          used?: number
+          user_id?: string
+        }
+        Relationships: []
+      }
       app_owners: {
         Row: {
           created_at: string
@@ -33,21 +52,85 @@ export type Database = {
         }
         Relationships: []
       }
+      app_settings: {
+        Row: {
+          ai_api_key: string
+          alert_email: string
+          auto_clean_bounces: boolean
+          booking_link: string
+          followup_enabled: boolean
+          followup_lookback_days: number
+          followup_max: number
+          followup_mode: string
+          followup_wait_days: number
+          history_limit: number
+          offer: string
+          scraper_api_key: string | null
+          telegram_chat_id: string
+          telegram_token: string
+          updated_at: string
+          user_id: string
+          verifier_api_key: string
+        }
+        ComputedFields: never
+        Insert: {
+          ai_api_key?: string
+          alert_email?: string
+          auto_clean_bounces?: boolean
+          booking_link?: string
+          followup_enabled?: boolean
+          followup_lookback_days?: number
+          followup_max?: number
+          followup_mode?: string
+          followup_wait_days?: number
+          history_limit?: number
+          offer?: string
+          scraper_api_key?: string | null
+          telegram_chat_id?: string
+          telegram_token?: string
+          updated_at?: string
+          user_id?: string
+          verifier_api_key?: string
+        }
+        Update: {
+          ai_api_key?: string
+          alert_email?: string
+          auto_clean_bounces?: boolean
+          booking_link?: string
+          followup_enabled?: boolean
+          followup_lookback_days?: number
+          followup_max?: number
+          followup_mode?: string
+          followup_wait_days?: number
+          history_limit?: number
+          offer?: string
+          scraper_api_key?: string | null
+          telegram_chat_id?: string
+          telegram_token?: string
+          updated_at?: string
+          user_id?: string
+          verifier_api_key?: string
+        }
+        Relationships: []
+      }
       campaign_inboxes: {
         Row: {
           campaign_id: string
           inbox_id: string
+          next_send_at: string
           user_id: string
         }
         ComputedFields: never
         Insert: {
           campaign_id: string
           inbox_id: string
+          next_send_at?: string
           user_id?: string
         }
         Update: {
           campaign_id?: string
           inbox_id?: string
+          next_send_at?: string
           user_id?: string
         }
         Relationships: [
@@ -109,6 +192,7 @@ export type Database = {
           position: number
           subject: string
           user_id: string
+          variants: NonNullable<Json>
           wait_days: number
         }
         ComputedFields: never
@@ -119,6 +203,7 @@ export type Database = {
           position: number
           subject: string
           user_id?: string
+          variants?: NonNullable<Json>
           wait_days?: number
         }
         Update: {
@@ -128,6 +213,7 @@ export type Database = {
           position?: number
           subject?: string
           user_id?: string
+          variants?: NonNullable<Json>
           wait_days?: number
         }
         Relationships: [
@@ -142,13 +228,18 @@ export type Database = {
       }
       campaigns: {
         Row: {
+          ab_auto_winner: boolean
           created_at: string
           days: number[]
+          duration_minutes: number
           end_hour: number
           id: string
+          interval_seconds: number
           max_gap: number
           min_gap: number
           name: string
+          send_target: number | null
+          skip_contacted: boolean
           start_hour: number
           state: string
           timezone: string
@@ -156,26 +247,36 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          ab_auto_winner?: boolean
           created_at?: string
           days?: number[]
+          duration_minutes?: number
           end_hour?: number
           id?: string
+          interval_seconds?: number
           max_gap?: number
           min_gap?: number
           name: string
+          send_target?: number | null
+          skip_contacted?: boolean
           start_hour?: number
           state?: string
           timezone?: string
           user_id?: string
         }
         Update: {
+          ab_auto_winner?: boolean
           created_at?: string
           days?: number[]
+          duration_minutes?: number
           end_hour?: number
           id?: string
+          interval_seconds?: number
           max_gap?: number
           min_gap?: number
           name?: string
+          send_target?: number | null
+          skip_contacted?: boolean
           start_hour?: number
           state?: string
           timezone?: string
@@ -189,6 +290,7 @@ export type Database = {
           id: string
           name: string
           user_id: string
+          verify_requested: boolean
         }
         ComputedFields: never
         Insert: {
@@ -196,12 +298,14 @@ export type Database = {
           id?: string
           name: string
           user_id?: string
+          verify_requested?: boolean
         }
         Update: {
           created_at?: string
           id?: string
           name?: string
           user_id?: string
+          verify_requested?: boolean
         }
         Relationships: []
       }
@@ -210,11 +314,16 @@ export type Database = {
           company: string
           created_at: string
           custom_fields: NonNullable<Json>
+          deal_value: number
+          deep_checked_at: string | null
           email: string
+          email_check: string | null
           first_name: string
           id: string
           last_name: string
           list_id: string
+          notes: string
+          stage: string
           status: string
           user_id: string
           website: string
@@ -224,11 +333,16 @@ export type Database = {
           company?: string
           created_at?: string
           custom_fields?: NonNullable<Json>
+          deal_value?: number
+          deep_checked_at?: string | null
           email: string
+          email_check?: string | null
           first_name?: string
           id?: string
           last_name?: string
           list_id: string
+          notes?: string
+          stage?: string
           status?: string
           user_id?: string
           website?: string
@@ -237,11 +351,16 @@ export type Database = {
           company?: string
           created_at?: string
           custom_fields?: NonNullable<Json>
+          deal_value?: number
+          deep_checked_at?: string | null
           email?: string
+          email_check?: string | null
           first_name?: string
           id?: string
           last_name?: string
           list_id?: string
+          notes?: string
+          stage?: string
           status?: string
           user_id?: string
           website?: string
@@ -255,6 +374,31 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      domain_checks: {
+        Row: {
+          checked_at: string
+          dns: string
+          domain: string
+          mx: string
+          site: string
+        }
+        ComputedFields: never
+        Insert: {
+          checked_at?: string
+          dns: string
+          domain: string
+          mx?: string
+          site: string
+        }
+        Update: {
+          checked_at?: string
+          dns?: string
+          domain?: string
+          mx?: string
+          site?: string
+        }
+        Relationships: []
       }
       enrollments: {
         Row: {
@@ -358,15 +502,25 @@ export type Database = {
           daily_limit: number
           email: string
           error_message: string | null
+          history_synced_at: string | null
           id: string
+          imap_host: string
+          imap_port: number
           imap_uid: number
           imap_validity: string | null
           last_checked_at: string | null
+          limit_paused_until: string | null
           next_send_at: string
+          paused_reason: string | null
           sender_name: string
           signature: string
+          smtp_host: string
+          smtp_port: number
           status: string
           user_id: string
+          warmup_enabled: boolean
+          warmup_max_per_day: number
+          warmup_started_at: string | null
         }
         ComputedFields: never
         Insert: {
@@ -375,15 +529,25 @@ export type Database = {
           daily_limit?: number
           email: string
           error_message?: string | null
+          history_synced_at?: string | null
           id?: string
+          imap_host?: string
+          imap_port?: number
           imap_uid?: number
           imap_validity?: string | null
           last_checked_at?: string | null
+          limit_paused_until?: string | null
           next_send_at?: string
+          paused_reason?: string | null
           sender_name: string
           signature?: string
+          smtp_host?: string
+          smtp_port?: number
           status?: string
           user_id?: string
+          warmup_enabled?: boolean
+          warmup_max_per_day?: number
+          warmup_started_at?: string | null
         }
         Update: {
           active?: boolean
@@ -391,20 +555,317 @@ export type Database = {
           daily_limit?: number
           email?: string
           error_message?: string | null
+          history_synced_at?: string | null
           id?: string
+          imap_host?: string
+          imap_port?: number
           imap_uid?: number
           imap_validity?: string | null
           last_checked_at?: string | null
+          limit_paused_until?: string | null
           next_send_at?: string
+          paused_reason?: string | null
           sender_name?: string
           signature?: string
+          smtp_host?: string
+          smtp_port?: number
           status?: string
           user_id?: string
+          warmup_enabled?: boolean
+          warmup_max_per_day?: number
+          warmup_started_at?: string | null
         }
         Relationships: []
       }
+      mailbox_leads: {
+        Row: {
+          ai_status: string
+          ai_summary: string
+          analyzed_at: string | null
+          counterpart: string
+          counterpart_name: string
+          draft_at: string | null
+          draft_body: string | null
+          error: string | null
+          followups_sent: number
+          inbox_id: string
+          last_followup_at: string | null
+          last_from: string | null
+          last_inbound_at: string | null
+          last_outbound_at: string | null
+          paused: boolean
+          send_now: boolean
+          subject: string
+          thread_key: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          ai_status?: string
+          ai_summary?: string
+          analyzed_at?: string | null
+          counterpart?: string
+          counterpart_name?: string
+          draft_at?: string | null
+          draft_body?: string | null
+          error?: string | null
+          followups_sent?: number
+          inbox_id: string
+          last_followup_at?: string | null
+          last_from?: string | null
+          last_inbound_at?: string | null
+          last_outbound_at?: string | null
+          paused?: boolean
+          send_now?: boolean
+          subject?: string
+          thread_key: string
+          user_id: string
+        }
+        Update: {
+          ai_status?: string
+          ai_summary?: string
+          analyzed_at?: string | null
+          counterpart?: string
+          counterpart_name?: string
+          draft_at?: string | null
+          draft_body?: string | null
+          error?: string | null
+          followups_sent?: number
+          inbox_id?: string
+          last_followup_at?: string | null
+          last_from?: string | null
+          last_inbound_at?: string | null
+          last_outbound_at?: string | null
+          paused?: boolean
+          send_now?: boolean
+          subject?: string
+          thread_key?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mailbox_leads_inbox_id_fkey"
+            columns: ["inbox_id"]
+            isOneToOne: false
+            referencedRelation: "inboxes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mailbox_messages: {
+        Row: {
+          body: string
+          bounced_email: string | null
+          counterpart: string
+          counterpart_name: string
+          created_at: string
+          folder: string
+          from_email: string
+          from_name: string
+          id: string
+          in_reply_to: string | null
+          inbox_id: string
+          kind: string
+          message_id: string | null
+          references_header: string | null
+          sent_at: string
+          snippet: string
+          subject: string
+          thread_key: string
+          to_emails: string
+          uid: number | null
+          unread: boolean
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          body?: string
+          bounced_email?: string | null
+          counterpart?: string
+          counterpart_name?: string
+          created_at?: string
+          folder: string
+          from_email?: string
+          from_name?: string
+          id?: string
+          in_reply_to?: string | null
+          inbox_id: string
+          kind?: string
+          message_id?: string | null
+          references_header?: string | null
+          sent_at?: string
+          snippet?: string
+          subject?: string
+          thread_key: string
+          to_emails?: string
+          uid?: number | null
+          unread?: boolean
+          user_id: string
+        }
+        Update: {
+          body?: string
+          bounced_email?: string | null
+          counterpart?: string
+          counterpart_name?: string
+          created_at?: string
+          folder?: string
+          from_email?: string
+          from_name?: string
+          id?: string
+          in_reply_to?: string | null
+          inbox_id?: string
+          kind?: string
+          message_id?: string | null
+          references_header?: string | null
+          sent_at?: string
+          snippet?: string
+          subject?: string
+          thread_key?: string
+          to_emails?: string
+          uid?: number | null
+          unread?: boolean
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mailbox_messages_inbox_id_fkey"
+            columns: ["inbox_id"]
+            isOneToOne: false
+            referencedRelation: "inboxes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mailbox_sync: {
+        Row: {
+          done: boolean
+          error: string | null
+          folder: string
+          high_uid: number | null
+          inbox_id: string
+          low_uid: number | null
+          mailbox_name: string | null
+          stored: number
+          synced_at: string | null
+          total: number | null
+          user_id: string
+          validity: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          done?: boolean
+          error?: string | null
+          folder: string
+          high_uid?: number | null
+          inbox_id: string
+          low_uid?: number | null
+          mailbox_name?: string | null
+          stored?: number
+          synced_at?: string | null
+          total?: number | null
+          user_id: string
+          validity?: string | null
+        }
+        Update: {
+          done?: boolean
+          error?: string | null
+          folder?: string
+          high_uid?: number | null
+          inbox_id?: string
+          low_uid?: number | null
+          mailbox_name?: string | null
+          stored?: number
+          synced_at?: string | null
+          total?: number | null
+          user_id?: string
+          validity?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mailbox_sync_inbox_id_fkey"
+            columns: ["inbox_id"]
+            isOneToOne: false
+            referencedRelation: "inboxes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mailbox_thread_index: {
+        Row: {
+          bounced_email: string | null
+          counterpart: string | null
+          counterpart_name: string | null
+          has_auto: boolean
+          has_bounce: boolean
+          has_delay: boolean
+          has_reply: boolean
+          has_sent: boolean
+          inbox_id: string
+          last_at: string | null
+          last_in_at: string | null
+          messages: number
+          search: string | null
+          snippet: string | null
+          subject: string | null
+          thread_key: string
+          unread: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          bounced_email?: string | null
+          counterpart?: string | null
+          counterpart_name?: string | null
+          has_auto?: boolean
+          has_bounce?: boolean
+          has_delay?: boolean
+          has_reply?: boolean
+          has_sent?: boolean
+          inbox_id: string
+          last_at?: string | null
+          last_in_at?: string | null
+          messages?: number
+          search?: string | null
+          snippet?: string | null
+          subject?: string | null
+          thread_key: string
+          unread?: number
+          user_id: string
+        }
+        Update: {
+          bounced_email?: string | null
+          counterpart?: string | null
+          counterpart_name?: string | null
+          has_auto?: boolean
+          has_bounce?: boolean
+          has_delay?: boolean
+          has_reply?: boolean
+          has_sent?: boolean
+          inbox_id?: string
+          last_at?: string | null
+          last_in_at?: string | null
+          messages?: number
+          search?: string | null
+          snippet?: string | null
+          subject?: string | null
+          thread_key?: string
+          unread?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mailbox_thread_index_inbox_id_fkey"
+            columns: ["inbox_id"]
+            isOneToOne: false
+            referencedRelation: "inboxes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       replies: {
         Row: {
+          ai_category: string | null
+          ai_summary: string | null
           body: string
           campaign_id: string | null
           contact_id: string | null
@@ -422,6 +883,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          ai_category?: string | null
+          ai_summary?: string | null
           body: string
           campaign_id?: string | null
           contact_id?: string | null
@@ -438,6 +901,8 @@ export type Database = {
           user_id: string
         }
         Update: {
+          ai_category?: string | null
+          ai_summary?: string | null
           body?: string
           campaign_id?: string | null
           contact_id?: string | null
@@ -493,6 +958,7 @@ export type Database = {
           step_position: number | null
           subject: string
           user_id: string
+          variant: number
         }
         ComputedFields: never
         Insert: {
@@ -510,6 +976,7 @@ export type Database = {
           step_position?: number | null
           subject: string
           user_id: string
+          variant?: number
         }
         Update: {
           body?: string
@@ -526,6 +993,7 @@ export type Database = {
           step_position?: number | null
           subject?: string
           user_id?: string
+          variant?: number
         }
         Relationships: [
           {
@@ -558,20 +1026,231 @@ export type Database = {
           },
         ]
       }
+      suppressions: {
+        Row: {
+          created_at: string
+          id: string
+          reason: string
+          user_id: string
+          value: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          reason?: string
+          user_id?: string
+          value: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          reason?: string
+          user_id?: string
+          value?: string
+        }
+        Relationships: []
+      }
+      templates: {
+        Row: {
+          body: string
+          created_at: string
+          id: string
+          name: string
+          subject: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          body: string
+          created_at?: string
+          id?: string
+          name: string
+          subject?: string
+          user_id?: string
+        }
+        Update: {
+          body?: string
+          created_at?: string
+          id?: string
+          name?: string
+          subject?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      warmup_emails: {
+        Row: {
+          checked_at: string | null
+          from_inbox: string
+          id: string
+          is_reply: boolean
+          landed: string | null
+          message_id: string
+          replied: boolean
+          reply_planned: boolean
+          sent_at: string
+          subject: string
+          to_inbox: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          checked_at?: string | null
+          from_inbox: string
+          id?: string
+          is_reply?: boolean
+          landed?: string | null
+          message_id: string
+          replied?: boolean
+          reply_planned?: boolean
+          sent_at?: string
+          subject: string
+          to_inbox: string
+          user_id: string
+        }
+        Update: {
+          checked_at?: string | null
+          from_inbox?: string
+          id?: string
+          is_reply?: boolean
+          landed?: string | null
+          message_id?: string
+          replied?: boolean
+          reply_planned?: boolean
+          sent_at?: string
+          subject?: string
+          to_inbox?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "warmup_emails_from_inbox_fkey"
+            columns: ["from_inbox"]
+            isOneToOne: false
+            referencedRelation: "inboxes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "warmup_emails_to_inbox_fkey"
+            columns: ["to_inbox"]
+            isOneToOne: false
+            referencedRelation: "inboxes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
       activity_overview: { Args: Record<PropertyKey, never>; Returns: Json }
+      campaign_insights: { Args: { p_campaign: string }; Returns: Json }
       claim_send: {
         Args: { p_enrollment: string; p_gap: number; p_inbox: string }
         Returns: boolean
       }
+      claim_send_slot: {
+        Args: { p_campaign: string; p_inbox: string }
+        Returns: Json
+      }
+      complete_finished_campaigns: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
+      due_send_slots: {
+        Args: { p_limit?: number }
+        Returns: {
+          campaign_id: string
+          inbox_id: string
+        }[]
+      }
+      inbox_health: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          bounced_24h: number
+          inbox_id: string
+          sent_24h: number
+          warm_inbox: number
+          warm_spam: number
+        }[]
+      }
+      is_app_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
       is_workspace_owner: { Args: Record<PropertyKey, never>; Returns: boolean }
       launch_campaign: { Args: { p_id: string }; Returns: undefined }
+      mailbox_is_reply: {
+        Args: {
+          p_folder: string
+          p_from: string
+          p_in_reply_to: string
+          p_kind: string
+          p_subject: string
+        }
+        Returns: boolean
+      }
+      mailbox_kind_counts: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          auto: number
+          bounces: number
+          delays: number
+          replies: number
+        }[]
+      }
+      mailbox_lead_candidates: {
+        Args: { p_limit: number }
+        Returns: {
+          inbox_id: string
+          last_at: string
+          thread_key: string
+          user_id: string
+        }[]
+      }
+      mailbox_lead_progress: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          checked: number
+          total: number
+        }[]
+      }
+      mailbox_threads: {
+        Args: {
+          p_inbox?: string
+          p_kind?: string
+          p_limit?: number
+          p_offset?: number
+          p_search?: string
+          p_unread?: boolean
+        }
+        Returns: {
+          bounced_email: string
+          counterpart: string
+          counterpart_name: string
+          has_auto: boolean
+          has_bounce: boolean
+          has_reply: boolean
+          inbox_id: string
+          last_at: string
+          messages: number
+          snippet: string
+          subject: string
+          thread_key: string
+          unread: number
+        }[]
+      }
+      refresh_mailbox_thread: {
+        Args: { p_inbox: string; p_thread: string }
+        Returns: undefined
+      }
       save_campaign: { Args: { p_data: Json }; Returns: string }
+      seconds_until_next_slot: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       signup_available: { Args: Record<PropertyKey, never>; Returns: boolean }
+      take_ai_quota: { Args: { p_units: number }; Returns: number }
+      verify_engine_token: { Args: { p_token: string }; Returns: boolean }
       workspace_stats: { Args: { p_days?: number }; Returns: Json }
     }
     Enums: {
