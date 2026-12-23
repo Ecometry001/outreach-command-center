@@ -115,7 +115,7 @@ export async function readStore(c: Candidate, want: { keywords: string[]; countr
   const meta = await get(`${base}/meta.json`);
   if (SLOW_DOWN.has(meta.status)) return 'slow';
   if (meta.status === 403) return 'blocked';
-  let m: { name?: string; country?: string; description?: string | null; published_products_count?: number };
+  let m: { name?: string; country?: string; published_products_count?: number };
   try { m = JSON.parse(meta.text); } catch { return null; }
   if (!m?.name || !m.published_products_count) return null;
   if (want.country && m.country !== want.country) return null;
@@ -124,7 +124,7 @@ export async function readStore(c: Candidate, want: { keywords: string[]; countr
     if (SLOW_DOWN.has(list.status)) return 'slow';
     let titles: string[];
     try { titles = (JSON.parse(list.text) as { products: { title: string; product_type?: string }[] }).products.map(p => `${p.title} ${p.product_type ?? ''}`); } catch { return null; }
-    if (!sellsNiche(titles, `${m.name} ${m.description ?? ''}`, want.keywords)) return null;
+    if (!sellsNiche(titles, `${m.name} ${c.site}`, want.keywords)) return null;
   }
   const found = new Map<string, Found>();
   const phones: string[] = [];

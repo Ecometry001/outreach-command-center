@@ -2,7 +2,7 @@
 
 export const NICHES: { id: string; name: string; words: string[] }[] = [
   { id: 'any', name: 'Any kind of store', words: [] },
-  { id: 'jewelry', name: 'Jewelry', words: ['jewel', 'earring', 'necklace', 'bracelet', 'pendant', 'anklet'] },
+  { id: 'jewelry', name: 'Jewelry', words: ['jewel', 'earring', 'necklace', 'bracelet', 'pendant', 'anklet', 'ring', 'bangle', 'choker', 'brooch', 'stud'] },
   { id: 'fashion', name: 'Clothing and fashion', words: ['dress', 'hoodie', 'shirt', 'apparel', 'clothing', 'boutique', 'jacket', 'legging', 'streetwear'] },
   { id: 'beauty', name: 'Skincare and beauty', words: ['skincare', 'serum', 'moisturi', 'makeup', 'lipstick', 'cosmetic', 'beauty', 'lash', 'cleanser'] },
   { id: 'hair', name: 'Hair and wigs', words: ['wig', 'hair', 'shampoo', 'beard'] },
@@ -66,12 +66,12 @@ export function candidatesFrom(text: string, words: string[]): Candidate[] {
   return out;
 }
 
-/** Does the shop really sell this? At least a quarter of its products (or its own description) must match. */
-export function sellsNiche(titles: string[], description: string, words: string[]) {
+/** Is this mainly what the shop sells? Half its products must match, or a quarter when the shop's own name says so too. */
+export function sellsNiche(titles: string[], name: string, words: string[]) {
   if (!words.length) return true;
+  if (!titles.length) return false;
   const fits = matcher(words);
-  const hits = titles.filter(fits).length;
-  return hits > 0 && (hits / titles.length >= 0.25 || fits(description));
+  return titles.filter(fits).length / titles.length >= (fits(name) ? 0.25 : 0.5);
 }
 
 export function shuffle(n: number, random = Math.random) {

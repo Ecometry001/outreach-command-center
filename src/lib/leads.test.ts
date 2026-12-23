@@ -27,6 +27,10 @@ describe('find leads', () => {
     expect(sellsNiche(['Gold earring', 'Mug', 'Hat', 'Pen', 'Cup'], 'gifts', ['earring'])).toBe(false);
     expect(sellsNiche(['Gold earring', 'Silver earring', 'Hat'], '', ['earring'])).toBe(true);
     expect(sellsNiche([], 'earrings', ['earring'])).toBe(false);
+    const jewelry = NICHES.find(n => n.id === 'jewelry')!.words;
+    expect(sellsNiche(['Jewelry cleaner', 'Glass spray', 'Floor soap', 'Wipes'], 'Clean Care', jewelry)).toBe(false);
+    expect(sellsNiche(['Opal pendant', 'Gift card', 'Box', 'Card'], 'Purposeful Pendants', jewelry)).toBe(true);
+    expect(matcher(jewelry)('Spring string bag')).toBe(false); expect(matcher(jewelry)('Gold rings')).toBe(true);
   });
   it('shuffles without losing any', () => expect(shuffle(187).sort((a, b) => a - b)).toEqual(Array.from({ length: 187 }, (_, i) => i)));
 });
