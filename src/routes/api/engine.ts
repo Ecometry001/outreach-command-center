@@ -30,7 +30,10 @@ export const Route = createFileRoute('/api/engine')({
         }
         if (task === 'scan') {
           const { scanSites, scanAdmin } = await import('@/lib/site-scan.server');
-          return Response.json({ scan: await scanSites(scanAdmin, { budgetMs: 38000, batch: 12 }).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })) });
+          // "Find leads" searches whose page was closed carry on here; the scan then gets the rest of the time.
+          const { advanceOpenSearches } = await import('@/lib/leads.server');
+          const leads = await advanceOpenSearches(12000).catch(() => 0);
+          return Response.json({ leads, scan: await scanSites(scanAdmin, { budgetMs: leads ? 20000 : 38000, batch: 12 }).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })) });
         }
         if (task === 'leads') {
           const { runLeadFollowups } = await import('@/lib/followups.server');
