@@ -3,12 +3,32 @@ import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import { z } from 'zod';
 import { inboxSchema,contactSchema,campaignSchema } from './outreach.schemas';
 
+/** Each part loads on its own: one slow query is tried again, then reported, and never locks the person out of the workspace. */
 export const getWorkspace=createServerFn({method:'GET'}).middleware([requireSupabaseAuth]).handler(async({context})=>{
   const db=context.supabase;
-  const results=await Promise.all([db.rpc('workspace_stats',{p_days:7}),db.rpc('workspace_stats',{p_days:1}),db.from('inboxes').select('*').order('created_at',{ascending:false}).limit(200),db.from('contact_lists').select('*,contacts(count)').order('created_at',{ascending:false}).limit(200),db.from('contacts').select('*').order('created_at',{ascending:false}).limit(200),db.from('campaigns').select('*,campaign_steps(*),campaign_lists(list_id),campaign_inboxes(inbox_id),sent_emails(count),replies(count)').order('created_at',{ascending:false}).limit(200),db.from('replies').select('*').order('received_at',{ascending:false}).limit(150),db.from('sent_emails').select('id,inbox_id,campaign_id,contact_id,recipient,subject,sent_at').order('sent_at',{ascending:false}).limit(300),db.rpc('activity_overview'),(db as unknown as import('@supabase/supabase-js').SupabaseClient).from('warmup_emails').select('from_inbox,to_inbox,landed,is_reply,sent_at').gte('sent_at',new Date(Date.now()-7*86400000).toISOString()).limit(5000)]);
-  for(const r of results)if(r.error)throw new Error(r.error.message);
-  return {stats:results[0].data as Record<string,number>,today:results[1].data as Record<string,number>,inboxes:results[2].data??[],lists:results[3].data??[],contacts:results[4].data??[],campaigns:results[5].data??[],replies:results[6].data??[],sent:results[7].data??[],overview:results[8].data as {activity?:{date:string;sent:number;replies:number}[]}|null,warmup:(results[9].data??[]) as {from_inbox:string;to_inbox:string;landed:string|null;is_reply:boolean;sent_at:string}[]};
+  const missing:string[]=[];
+  const part=async<T,>(name:string,load:()=>PromiseLike<{data:T;error:{message:string}|null}>):Promise<T|null>=>{
+    let message='';
+    for(let i=0;i<2;i++){try{const r=await load();if(!r.error)return r.data;message=r.error.message;}catch(e){message=e instanceof Error?e.message:String(e);}}
+    console.error(`[workspace] ${name}: ${message}`);missing.push(name);return null;
+  };
+  const totals=async()=>{const {supabaseAdmin}=await import('@/integrations/supabase/client.server');return (supabaseAdmin as unknown as import('@supabase/supabase-js').SupabaseClient).rpc('message_totals',{p_user:context.userId});};
+  const [stats,messages,inboxes,lists,contacts,campaigns,replies,sent,overview,warmup]=await Promise.all([
+    part('totals',()=>db.rpc('workspace_stats',{p_days:7})),
+    part('message counts',totals),
+    part('inboxes',()=>db.from('inboxes').select('*').order('created_at',{ascending:false}).limit(200)),
+    part('lists',()=>db.from('contact_lists').select('*,contacts(count)').order('created_at',{ascending:false}).limit(200)),
+    part('contacts',()=>db.from('contacts').select('*').order('created_at',{ascending:false}).limit(200)),
+    part('campaigns',()=>db.from('campaigns').select('*,campaign_steps(*),campaign_lists(list_id),campaign_inboxes(inbox_id),sent_emails(count),replies(count)').order('created_at',{ascending:false}).limit(200)),
+    part('replies',()=>db.from('replies').select('*').order('received_at',{ascending:false}).limit(150)),
+    part('sent emails',()=>db.from('sent_emails').select('id,inbox_id,campaign_id,contact_id,recipient,subject,sent_at').order('sent_at',{ascending:false}).limit(300)),
+    part('activity',()=>db.rpc('activity_overview')),
+    part('warm-up',()=>(db as unknown as import('@supabase/supabase-js').SupabaseClient).from('warmup_emails').select('from_inbox,to_inbox,landed,is_reply,sent_at').gte('sent_at',new Date(Date.now()-7*86400000).toISOString()).limit(5000)),
+  ]);
+  if(missing.length===10)throw new Error('Your workspace could not be reached. Please try again in a moment.');
+  return {missing,stats:(stats??{}) as Record<string,number>,messages:messages as MessageTotals|null,inboxes:inboxes??[],lists:lists??[],contacts:contacts??[],campaigns:campaigns??[],replies:replies??[],sent:sent??[],overview:overview as {inbox_sent?:Record<string,number>;activity?:{date:string;sent:number;replies:number}[]}|null,warmup:(warmup??[]) as {from_inbox:string;to_inbox:string;landed:string|null;is_reply:boolean;sent_at:string}[]};
 });
+export type MessageTotals={periods:Record<'1'|'7'|'30',{sent:number;followups:number;replies:number}>;days:{date:string;sent:number;followups:number;replies:number}[]};
 export type Workspace=Awaited<ReturnType<typeof getWorkspace>>;
 export const saveInbox=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>inboxSchema.parse(d)).handler(async({data,context})=>{
   const owned=await context.supabase.rpc('is_workspace_owner');if(owned.data!==true)throw new Error('Only the workspace owner can add inboxes.');
@@ -44,10 +64,10 @@ export const deleteRecord=createServerFn({method:'POST'}).middleware([requireSup
 export const replyToEmail=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({id:z.string().uuid(),body:z.string().trim().min(1).max(20000)}).parse(d)).handler(async({data,context})=>{const {sendOwnerReply}=await import('./outreach.server');return sendOwnerReply(context.supabase,context.userId,data.id,data.body);});
 
 export const getThread=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({id:z.string().uuid()}).parse(d)).handler(async({data,context})=>{const {loadThread}=await import('./outreach.server');return loadThread(context.supabase,data.id);});
+/** Checks the signed-in account's own inboxes for replies. It never sends campaign emails: only the background engine does that. */
 export const runEngineNow=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).handler(async({context})=>{
-  const owned=await context.supabase.rpc('is_workspace_owner');if(owned.data!==true)throw new Error('Only the workspace owner can do this.');
-  const {runScheduler,checkReplies}=await import('./outreach.server');
-  const sent=await runScheduler(15000);const replies=await checkReplies(15000);return {sent,replies};
+  const {checkReplies}=await import('./outreach.server');
+  return {sent:[] as string[],replies:await checkReplies(15000,context.userId)};
 });
 export const sendTestEmail=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({inbox_id:z.string().uuid(),to:z.string().trim().toLowerCase().pipe(z.email()),subject:z.string().trim().min(1).max(500).refine(s=>!/[\r\n]/.test(s)),body:z.string().trim().min(1).max(20000)}).parse(d)).handler(async({data,context})=>{
   const inbox=await context.supabase.from('inboxes').select('*').eq('id',data.inbox_id).single();if(inbox.error)throw new Error('Inbox not found.');

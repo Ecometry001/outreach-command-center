@@ -164,10 +164,12 @@ const stripQuoted = (text: string) => {
   return (cut > 0 ? text.slice(0, cut) : text).replace(/\n>.*$/gm, '').trim();
 };
 
-export async function checkReplies(budgetMs = 25000) {
+export async function checkReplies(budgetMs = 25000, userId?: string) {
   const started = Date.now();
   const log: string[] = [];
-  const { data: inboxes } = await admin.from('inboxes').select('*').eq('active', true).eq('status', 'connected').order('last_checked_at', { ascending: true, nullsFirst: true });
+  let query = admin.from('inboxes').select('*').eq('active', true).eq('status', 'connected');
+  if (userId) query = query.eq('user_id', userId);
+  const { data: inboxes } = await query.order('last_checked_at', { ascending: true, nullsFirst: true });
   const { data: everyInbox } = await admin.from('inboxes').select('email,user_id');
   // Each account's own inboxes (warm-up traffic) are never prospects for that account.
   const ownBy = new Map<string, Set<string>>();
