@@ -26,6 +26,7 @@ async function one<T = Record<string, unknown>>(q: PromiseLike<unknown>, missing
   if (!r) throw new Error(missing);
   return r;
 }
+const counts = (user: string) => rows<Partial<import('./outreach.functions').WorkspaceCounts>>(db.rpc('workspace_counts', { p_user: user }));
 /** Keeps search text from being read as filter syntax. */
 const term = (s: string) => s.replace(/[%_*,()"'\\:]/g, ' ').trim();
 
@@ -37,11 +38,10 @@ export const tools: Record<string, Tool> = {
   get_overview: tool({
     title: 'Workspace overview', description: 'New emails sent (first emails to new people), follow-ups and new replies (people answering for the first time) for the last 24 hours, 7 days and 30 days, and day by day for 30 days (Lagos time), plus inbox, contact and campaign counts.', schema: z.object({}),
     run: async user => {
-      const count = (t: string) => db.from(t).select('*', { count: 'exact', head: true }).eq('user_id', user);
-      const [messages, inboxes, connected, contacts, active, unread] = await Promise.all([
-        rows(db.rpc('message_totals', { p_user: user })), total(count('inboxes')), total(count('inboxes').eq('status', 'connected')), total(count('contacts')), total(count('campaigns').eq('state', 'active')), total(count('replies').eq('unread', true)),
+      const [messages, n, inboxes, connected] = await Promise.all([
+        rows(db.rpc('message_totals', { p_user: user })), counts(user), ...[false, true].map(ok => { const q = db.from('inboxes').select('*', { count: 'exact', head: true }).eq('user_id', user); return total(ok ? q.eq('status', 'connected') : q); }),
       ]);
-      return { messages, inboxes, connected_inboxes: connected, contacts, active_campaigns: active, unread_replies: unread };
+      return { messages, inboxes, connected_inboxes: connected, contacts: n.contacts, active_campaigns: n.active_campaigns, unread_replies: n.unread };
     },
   }),
   list_inboxes: tool({
@@ -50,7 +50,10 @@ export const tools: Record<string, Tool> = {
   }),
   list_contact_lists: tool({
     title: 'List contact lists', description: 'All contact lists with the number of contacts in each.', schema: z.object({}),
-    run: async user => (await rows<{ id: string; name: string; created_at: string; contacts: { count: number }[] }[]>(db.from('contact_lists').select('id,name,created_at,contacts(count)').eq('user_id', user).order('created_at', { ascending: false }).limit(200))).map(l => ({ ...l, contacts: l.contacts[0]?.count ?? 0 })),
+    run: async user => {
+      const [lists, n] = await Promise.all([rows<{ id: string; name: string; created_at: string }[]>(db.from('contact_lists').select('id,name,created_at').eq('user_id', user).order('created_at', { ascending: false }).limit(200)), counts(user)]);
+      return lists.map(l => ({ ...l, contacts: n.lists?.[l.id] ?? 0 }));
+    },
   }),
   search_contacts: tool({
     title: 'Search contacts', description: 'Find contacts by email, name, company or website, and optionally by list, status or pipeline stage.',
@@ -67,7 +70,10 @@ export const tools: Record<string, Tool> = {
   }),
   list_campaigns: tool({
     title: 'List campaigns', description: 'All campaigns with state and number of emails sent and replies.', schema: z.object({}),
-    run: async user => (await rows<{ sent_emails: { count: number }[]; replies: { count: number }[] }[]>(db.from('campaigns').select('id,name,state,created_at,send_target,sent_emails(count),replies(count)').eq('user_id', user).order('created_at', { ascending: false }).limit(200))).map(({ sent_emails, replies, ...c }) => ({ ...c, sent: sent_emails[0]?.count ?? 0, replies: replies[0]?.count ?? 0 })),
+    run: async user => {
+      const [list, n] = await Promise.all([rows<{ id: string }[]>(db.from('campaigns').select('id,name,state,created_at,send_target').eq('user_id', user).order('created_at', { ascending: false }).limit(200)), counts(user)]);
+      return list.map(c => ({ ...c, sent: n.campaigns?.[c.id]?.sent ?? 0, replies: n.campaigns?.[c.id]?.replies ?? 0 }));
+    },
   }),
   get_campaign: tool({
     title: 'Open a campaign', description: 'One campaign with its schedule, email steps, lists and inboxes.', schema: z.object({ campaign_id: uuid }),

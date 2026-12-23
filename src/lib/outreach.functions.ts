@@ -12,22 +12,26 @@ export const getWorkspace=createServerFn({method:'GET'}).middleware([requireSupa
     for(let i=0;i<2;i++){try{const r=await load();if(!r.error)return r.data;message=r.error.message;}catch(e){message=e instanceof Error?e.message:String(e);}}
     console.error(`[workspace] ${name}: ${message}`);missing.push(name);return null;
   };
-  const totals=async()=>{const {supabaseAdmin}=await import('@/integrations/supabase/client.server');return (supabaseAdmin as unknown as import('@supabase/supabase-js').SupabaseClient).rpc('message_totals',{p_user:context.userId});};
-  const [stats,messages,inboxes,lists,contacts,campaigns,replies,sent,overview,warmup]=await Promise.all([
-    part('totals',()=>db.rpc('workspace_stats',{p_days:7})),
-    part('message counts',totals),
+  const own=async(fn:'message_totals'|'workspace_counts')=>{const {supabaseAdmin}=await import('@/integrations/supabase/client.server');return (supabaseAdmin as unknown as import('@supabase/supabase-js').SupabaseClient).rpc(fn,{p_user:context.userId});};
+  const [counted,messages,inboxes,lists,contacts,campaigns,replies,sent,warmup]=await Promise.all([
+    part('totals',()=>own('workspace_counts')),
+    part('analytics',()=>own('message_totals')),
     part('inboxes',()=>db.from('inboxes').select('*').order('created_at',{ascending:false}).limit(200)),
-    part('lists',()=>db.from('contact_lists').select('*,contacts(count)').order('created_at',{ascending:false}).limit(200)),
+    part('lists',()=>db.from('contact_lists').select('*').order('created_at',{ascending:false}).limit(200)),
     part('contacts',()=>db.from('contacts').select('*').order('created_at',{ascending:false}).limit(200)),
-    part('campaigns',()=>db.from('campaigns').select('*,campaign_steps(*),campaign_lists(list_id),campaign_inboxes(inbox_id),sent_emails(count),replies(count)').order('created_at',{ascending:false}).limit(200)),
+    part('campaigns',()=>db.from('campaigns').select('*,campaign_steps(*),campaign_lists(list_id),campaign_inboxes(inbox_id)').order('created_at',{ascending:false}).limit(200)),
     part('replies',()=>db.from('replies').select('*').order('received_at',{ascending:false}).limit(150)),
     part('sent emails',()=>db.from('sent_emails').select('id,inbox_id,campaign_id,contact_id,recipient,subject,sent_at').order('sent_at',{ascending:false}).limit(300)),
-    part('activity',()=>db.rpc('activity_overview')),
     part('warm-up',()=>(db as unknown as import('@supabase/supabase-js').SupabaseClient).from('warmup_emails').select('from_inbox,to_inbox,landed,is_reply,sent_at').gte('sent_at',new Date(Date.now()-7*86400000).toISOString()).limit(5000)),
   ]);
-  if(missing.length===10)throw new Error('Your workspace could not be reached. Please try again in a moment.');
-  return {missing,stats:(stats??{}) as Record<string,number>,messages:messages as MessageTotals|null,inboxes:inboxes??[],lists:lists??[],contacts:contacts??[],campaigns:campaigns??[],replies:replies??[],sent:sent??[],overview:overview as {inbox_sent?:Record<string,number>;activity?:{date:string;sent:number;replies:number}[]}|null,warmup:(warmup??[]) as {from_inbox:string;to_inbox:string;landed:string|null;is_reply:boolean;sent_at:string}[]};
+  if(missing.length===9)throw new Error('Your workspace could not be reached. Please try again in a moment.');
+  const n=counted as WorkspaceCounts|null;
+  return {missing,stats:{unread:n?.unread??0,contacts:n?.contacts??0,active_campaigns:n?.active_campaigns??0} as Record<string,number>,sentToday:n?.sent_today??{},messages:messages as MessageTotals|null,inboxes:inboxes??[],
+    lists:(lists??[]).map(l=>({...l,contacts:[{count:n?.lists[l.id]??0}]})),contacts:contacts??[],
+    campaigns:(campaigns??[]).map(c=>({...c,sent_emails:[{count:n?.campaigns[c.id]?.sent??0}],replies:[{count:n?.campaigns[c.id]?.replies??0}]})),
+    replies:replies??[],sent:sent??[],warmup:(warmup??[]) as {from_inbox:string;to_inbox:string;landed:string|null;is_reply:boolean;sent_at:string}[]};
 });
+export type WorkspaceCounts={unread:number;contacts:number;active_campaigns:number;lists:Record<string,number>;campaigns:Record<string,{sent:number;replies:number}>;sent_today:Record<string,number>};
 export type MessageTotals={periods:Record<'1'|'7'|'30',{sent:number;followups:number;replies:number}>;days:{date:string;sent:number;followups:number;replies:number}[]};
 export type Workspace=Awaited<ReturnType<typeof getWorkspace>>;
 export const saveInbox=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(d=>inboxSchema.parse(d)).handler(async({data,context})=>{
