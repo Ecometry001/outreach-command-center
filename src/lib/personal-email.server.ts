@@ -23,7 +23,7 @@ Structure (about 130 to 180 words):
 4. Because you can see the potential, you'd love to share some feedback: a few things that would help them build a strong foundation from the start, so the brand grows steadily and 2027 becomes a productive year for them.
 5. Ask permission: "Would it be okay if I share it with you?"
 End with exactly: "Warm wishes," then a new line "Mr Abdul" then a new line "Ecomertry Digital".
-Subject: short, warm, personal, under 8 words, with their first name or store name (for example "Lizamarie, I love what you're building"). No "Re:", no emojis.
+Subject: short, warm, personal, under 8 words, with their first name or store name. Make it specific to this store and vary the wording: do not use the phrase "I love what you're building"; for example "Your Puerto Rico wellness tees, Lizamarie", "Congrats on launching Eden Acres Farm", "A note on Uplyen's travel cases". No "Re:", no emojis, no all caps.
 If the store text is mostly not in English, or there is too little real content to write something specific and true, answer {"ok": false, "reason": "..."}.
 Answer only with JSON: {"ok": true, "first_name": "", "subject": "", "body": ""}`;
 
@@ -46,10 +46,11 @@ export async function writeOne(c: C) {
 }
 
 /** Drafts emails for contacts marked pz_want=1 that have none yet. */
+export const PZ_CAMPAIGN = 'e7700000-0000-4d00-8000-24dec0000002';
 export async function writePersonal(db: SupabaseClient, budgetMs: number, concurrency = 6, offset = 0) {
   const stop = Date.now() + budgetMs; let done = 0, ok = 0; const seen = new Set<string>();
   while (Date.now() < stop - 25000) {
-    const { data } = await db.from('contacts').select('id,email,company,website,custom_fields').eq('custom_fields->>pz_want', '1').is('custom_fields->>pz_at', null).range(offset, offset + concurrency + seen.size);
+    const { data } = await db.from('contacts').select('id,user_id,email,company,website,custom_fields').eq('custom_fields->>pz_want', '1').is('custom_fields->>pz_at', null).range(offset, offset + concurrency + seen.size);
     const batch = ((data ?? []) as unknown as C[]).filter(c => !seen.has(c.id)).slice(0, concurrency);
     if (!batch.length) break;
     batch.forEach(c => seen.add(c.id));
@@ -59,6 +60,11 @@ export async function writePersonal(db: SupabaseClient, budgetMs: number, concur
       if (!r.ok && /busy|limit|429/i.test(r.reason ?? '')) return; // try again later
       const custom = { ...(c.custom_fields ?? {}), pz_at: new Date().toISOString(), pz_ok: r.ok ? '1' : '0', pz_subject: r.ok ? (r as { subject: string }).subject : '', pz_body: r.ok ? (r as { body: string }).body : '', pz_name: r.ok ? (r as { first_name: string }).first_name : '', pz_note: r.ok ? '' : (r.reason ?? '') };
       await db.from('contacts').update({ custom_fields: custom }).eq('id', c.id);
+      if (r.ok) { // joins the live campaign straight away
+        const { data: camp } = await db.from('campaigns').select('id,user_id,state').eq('id', PZ_CAMPAIGN).maybeSingle();
+        const cp = camp as { id: string; user_id: string; state: string } | null;
+        if (cp && cp.state === 'active') await db.from('enrollments').insert({ campaign_id: cp.id, contact_id: c.id, user_id: cp.user_id, due_at: new Date().toISOString(), status: 'pending', step_position: 0 } as never);
+      }
       done++; if (r.ok) ok++;
     }));
   }

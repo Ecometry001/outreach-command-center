@@ -110,7 +110,11 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
   if (!listIds.length) {
     // Nothing new to scan: spend the time on the store error check instead.
     const log: string[] = [];
-    if (!opts.listId) { const e = await errorScan(db, opts.budgetMs - (Date.now() - started) - 2000).catch(() => null); if (e?.done) log.push(`error-checked ${e.done} stores`); }
+    if (!opts.listId) {
+      const { writePersonal } = await import('./personal-email.server');
+      const w = await writePersonal(db, opts.budgetMs - (Date.now() - started) - 1000, 10).catch(() => null); if (w?.done) log.push(`wrote ${w.ok} personal emails`);
+      const e = await errorScan(db, opts.budgetMs - (Date.now() - started) - 2000).catch(() => null); if (e?.done) log.push(`error-checked ${e.done} stores`);
+    }
     return { scanned: 0, skipped: 0, remaining: 0, log };
   }
   let scanned = 0, skipped = 0;
@@ -191,7 +195,9 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
   const { count } = await rq;
   if (scanned) log.push(`scanned ${scanned} stores (${skipped} skipped: site down, locked or no products)`);
   const left = opts.budgetMs - (Date.now() - started) - 2000;
-  if (!opts.listId && left > 9000) { const e = await errorScan(db, left).catch(() => null); if (e?.done) log.push(`error-checked ${e.done} stores`); }
+  if (!opts.listId && left > 28000) { const { writePersonal } = await import('./personal-email.server'); const w = await writePersonal(db, left, 10).catch(() => null); if (w?.done) log.push(`wrote ${w.ok} personal emails`); }
+  const left2 = opts.budgetMs - (Date.now() - started) - 2000;
+  if (!opts.listId && left2 > 9000) { const e = await errorScan(db, left2).catch(() => null); if (e?.done) log.push(`error-checked ${e.done} stores`); }
   return { scanned, skipped, remaining: count ?? 0, log };
 }
 
