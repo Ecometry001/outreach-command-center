@@ -109,6 +109,11 @@ export const Route = createFileRoute('/api/ops')({
           catch (e) { return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 }); }
         }
 
+        if (task === 'errscan') {
+          const { errorScan, scanAdmin } = await import('@/lib/site-scan.server');
+          return Response.json(await errorScan(scanAdmin, Math.min(55000, Number((p as { ms?: number }).ms ?? 50000)), 25, Number((p as { offset?: number }).offset ?? 0)));
+        }
+
         if (task === 'gmail_inbound') {
           const q = p as { inbox_id?: string; days?: number };
           const { data: inbox } = await db.from('inboxes').select('*').eq('id', q.inbox_id ?? '').single();

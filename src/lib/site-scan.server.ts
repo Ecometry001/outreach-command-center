@@ -198,11 +198,11 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
 export const scanAdmin = admin;
 
 /** Error check for stores marked err_want=1: home page + product list, results in err_list / err_count. */
-export async function errorScan(db: SupabaseClient, budgetMs: number, concurrency = 20) {
+export async function errorScan(db: SupabaseClient, budgetMs: number, concurrency = 20, offset = 0) {
   const { storeErrors } = await import('./store-errors');
   const stop = Date.now() + budgetMs; let done = 0; const seen = new Set<string>();
   while (Date.now() < stop - 6000) {
-    const { data } = await db.from('contacts').select('id,user_id,list_id,company,website,email,custom_fields').eq('custom_fields->>err_want', '1').is('custom_fields->>err_at', null).limit(concurrency * 2 + seen.size);
+    const { data } = await db.from('contacts').select('id,user_id,list_id,company,website,email,custom_fields').eq('custom_fields->>err_want', '1').is('custom_fields->>err_at', null).range(offset, offset + concurrency * 2 + seen.size);
     const batch = ((data ?? []) as unknown as Contact[]).filter(c => !seen.has(c.id)).slice(0, concurrency * 2);
     if (!batch.length) break;
     batch.forEach(c => seen.add(c.id));
