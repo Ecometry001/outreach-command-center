@@ -4,7 +4,7 @@ let api: LookApi, attrs: Record<string, string>, store: Record<string, string>, 
 const boot = () => {
   attrs = {};
   const w = { localStorage: { getItem: (k: string) => { if (broken) throw new Error(); return store[k] ?? null; }, setItem: (k: string, v: string) => { if (broken) throw new Error(); store[k] = v; } } } as unknown as Window;
-  const d = { documentElement: { setAttribute: (k: string, v: string) => { attrs[k] = v; }, removeAttribute: (k: string) => { delete attrs[k]; } }, querySelector: () => null };
+  const d = { documentElement: { setAttribute: (k: string, v: string) => { attrs[k] = v; }, removeAttribute: (k: string) => { delete attrs[k]; } }, querySelector: () => null, querySelectorAll: () => ['icon', 'icon2'].map(k => ({ getAttribute: () => attrs[k], setAttribute: (_: string, v: string) => { attrs[k] = v; } })) };
   new Function('window', 'document', LOOK_BOOT)(w, d); api = w.__look!;
 };
 beforeEach(() => { store = {}; broken = false; boot(); });
@@ -18,6 +18,10 @@ describe('look', () => {
   it('keeps one look when asked, and remembers it', () => {
     api.save({ mode: 'evening', weather: false }); expect(attrs['data-look']).toBe('evening');
     boot(); expect(attrs['data-look']).toBe('evening');
+  });
+  it('changes the browser tab icon with the look', () => {
+    const icons = (['day', 'evening', 'night'] as const).map(mode => { api.save({ mode, weather: false }); return decodeURIComponent(attrs['icon']!); });
+    expect(icons[0]).toContain('#00a37a'); expect(new Set(icons).size).toBe(3); expect(attrs['icon2']).toBe(attrs['icon']);
   });
   it('shows weather only when on and fresh', () => {
     api.save({ mode: 'day', weather: true, sky: 'rain', until: Date.now() + 1000 }); expect(attrs['data-sky']).toBe('rain');
