@@ -1,9 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router';
 
-// Draws the app icon (purple tile + white paper plane) as a PNG, for the installable home-screen app.
+// Draws the app icon (brand green tile + white paper plane) as a PNG, for the installable home-screen app.
 // Same design as /favicon.svg, in a 64-unit coordinate space.
 const SEGMENTS: [number, number, number, number][] = [[17, 27, 47, 16], [47, 16, 36, 47], [36, 47, 29, 34], [29, 34, 17, 27], [29, 34, 47, 16]];
-const BG = [0x79, 0x52, 0xdf];
+const BG = [0x00, 0xa3, 0x7a]; // --brand-green in styles.css
 
 function distToSegment(px: number, py: number, [ax, ay, bx, by]: [number, number, number, number]) {
   const dx = bx - ax, dy = by - ay;
