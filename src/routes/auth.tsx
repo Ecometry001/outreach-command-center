@@ -4,6 +4,7 @@ import { ShieldCheck, ArrowRight } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Brand } from '@/features/outreach/shell';
 import { pageHead } from '@/features/outreach/data';
+import { LookMenu } from '@/features/outreach/look-menu';
 import { InstallButton } from '@/features/outreach/install';
 import { authMessage, safeNext } from '@/lib/ai-auth';
 
@@ -77,7 +78,7 @@ function Auth() {
 
   const copy = COPY[mode];
   return (
-    <div className="auth-screen">
+    <div className="auth-screen"><div className="auth-look"><LookMenu /></div>
       <section className="auth-story"><Link to="/"><Brand /></Link><h1>More than emails.<br />Real conversations.</h1><p>A calmer, more personal way to reach the right people. Your inboxes, contacts, and campaigns. All in one private workspace.</p><small>No tracking pixels. No noise. Just thoughtful outreach.</small></section>
       <section className="auth-form-wrap"><div className="auth-form">
         <div className="eyebrow">YOUR PRIVATE WORKSPACE</div><h1>{copy.title}</h1><p>{copy.text}</p>

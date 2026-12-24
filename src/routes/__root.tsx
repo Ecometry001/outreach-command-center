@@ -14,6 +14,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Toaster } from "sonner";
 
 import appCss from "../styles.css?url";
+import { LOOK_BOOT } from "../lib/look";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
 const openedFromReset = typeof window !== 'undefined' && /[#&]type=recovery(&|$)/.test(window.location.hash);
@@ -94,7 +95,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:site", content: "@Lovable" },
-      { name: "theme-color", content: "#151a18" },
+      { name: "theme-color", content: "#06100c" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-title", content: "Outreacher Pro" },
@@ -118,9 +119,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <HeadContent />
+        <script dangerouslySetInnerHTML={{ __html: LOOK_BOOT }} />
       </head>
       <body>
         {children}
