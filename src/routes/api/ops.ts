@@ -164,6 +164,10 @@ export const Route = createFileRoute('/api/ops')({
           return Response.json({ inboxes: inboxes.map(i => ({ email: i.email, active: i.active, status: i.status, paused_reason: i.paused_reason, paused_until: i.limit_paused_until, daily_limit: i.daily_limit })) });
         }
 
+        const { extraTask } = await import('@/lib/ops-extra.server');
+        const extra = await extraTask(task, p as Record<string, unknown>, db);
+        if (extra) return extra;
+
         return Response.json({ error: `unknown task ${task}` }, { status: 400 });
       },
     },
