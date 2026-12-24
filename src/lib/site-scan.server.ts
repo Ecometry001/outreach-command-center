@@ -100,6 +100,13 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
   const seen = new Set<string>();
   const started = Date.now();
   let listIds: string[] = [];
+  const pre: string[] = [];
+  if (!opts.listId) { // personal notes to new stores come first: they feed a live campaign
+    const { writePersonal } = await import('./personal-email.server');
+    const w = await writePersonal(db, Math.min(opts.budgetMs - 4000, 34000), 12).catch(() => null);
+    if (w?.done) pre.push(`wrote ${w.ok} personal emails (${w.done - w.ok} skipped)`);
+    if (Date.now() - started > opts.budgetMs - 6000) return { scanned: 0, skipped: 0, remaining: 0, log: pre };
+  }
   if (opts.listId) listIds = [opts.listId];
   else {
     // Lists of campaigns not started yet, plus running campaigns whose email uses {{scan_line}} (those send to each store as soon as it is scanned).
@@ -111,8 +118,6 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
     // Nothing new to scan: spend the time on the store error check instead.
     const log: string[] = [];
     if (!opts.listId) {
-      const { writePersonal } = await import('./personal-email.server');
-      const w = await writePersonal(db, opts.budgetMs - (Date.now() - started) - 1000, 10).catch(() => null); if (w?.done) log.push(`wrote ${w.ok} personal emails`);
       const e = await errorScan(db, opts.budgetMs - (Date.now() - started) - 2000).catch(() => null); if (e?.done) log.push(`error-checked ${e.done} stores`);
     }
     return { scanned: 0, skipped: 0, remaining: 0, log };
@@ -195,7 +200,6 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
   const { count } = await rq;
   if (scanned) log.push(`scanned ${scanned} stores (${skipped} skipped: site down, locked or no products)`);
   const left = opts.budgetMs - (Date.now() - started) - 2000;
-  if (!opts.listId && left > 28000) { const { writePersonal } = await import('./personal-email.server'); const w = await writePersonal(db, left, 10).catch(() => null); if (w?.done) log.push(`wrote ${w.ok} personal emails`); }
   const left2 = opts.budgetMs - (Date.now() - started) - 2000;
   if (!opts.listId && left2 > 9000) { const e = await errorScan(db, left2).catch(() => null); if (e?.done) log.push(`error-checked ${e.done} stores`); }
   return { scanned, skipped, remaining: count ?? 0, log };

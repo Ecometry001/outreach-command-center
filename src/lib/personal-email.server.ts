@@ -50,7 +50,7 @@ export async function writeOne(c: C) {
 export const PZ_CAMPAIGN = 'e7700000-0000-4d00-8000-24dec0000002';
 export async function writePersonal(db: SupabaseClient, budgetMs: number, concurrency = 6, offset = 0) {
   const stop = Date.now() + budgetMs; let done = 0, ok = 0; const seen = new Set<string>();
-  while (Date.now() < stop - 25000) {
+  while (Date.now() < stop - 20000) {
     const { data } = await db.from('contacts').select('id,user_id,email,company,website,custom_fields').eq('custom_fields->>pz_want', '1').is('custom_fields->>pz_at', null).range(offset, offset + concurrency + seen.size);
     const batch = ((data ?? []) as unknown as C[]).filter(c => !seen.has(c.id)).slice(0, concurrency);
     if (!batch.length) break;
