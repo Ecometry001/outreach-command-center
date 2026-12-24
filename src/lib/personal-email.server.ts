@@ -22,7 +22,7 @@ Structure (about 130 to 180 words):
 3. One or two sentences on why their niche or market is a good one to be in.
 4. Because you can see the potential, you'd love to share some feedback: a few things that would help them build a strong foundation from the start, so the brand grows steadily and 2027 becomes a productive year for them.
 5. Ask permission: "Would it be okay if I share it with you?"
-End with exactly: "Warm wishes," then a new line "Mr Abdul" then a new line "Ecomertry Digital".
+End the body with that question. Do not add any sign-off, name or signature (it is added automatically).
 Subject: short, warm, personal, under 8 words, with their first name or store name. Make it specific to this store and vary the wording: do not use the phrase "I love what you're building"; for example "Your Puerto Rico wellness tees, Lizamarie", "Congrats on launching Eden Acres Farm", "A note on Uplyen's travel cases". No "Re:", no emojis, no all caps.
 If the store text is mostly not in English, or there is too little real content to write something specific and true, answer {"ok": false, "reason": "..."}.
 Answer only with JSON: {"ok": true, "first_name": "", "subject": "", "body": ""}`;
@@ -42,7 +42,8 @@ export async function writeOne(c: C) {
   const { askJson } = await import('./ai.server');
   const r = await askJson<{ ok: boolean; reason?: string; first_name?: string; subject?: string; body?: string }>([{ role: 'system', content: SYSTEM }, { role: 'user', content: text }], 0.6);
   if (!r.ok || !r.body || !r.subject) return { ok: false, reason: r.reason || 'no draft' };
-  return { ok: true, subject: r.subject.trim(), body: r.body.trim(), first_name: r.first_name ?? '' };
+  const body = r.body.trim().replace(/\n+\s*(warm wishes|best wishes|best regards|kind regards|best|regards|cheers)[,!]?\s*(\n[^\n]{0,40}){0,3}\s*$/i, '').trim();
+  return { ok: true, subject: r.subject.trim().replace(/^re:\s*/i, ''), body, first_name: r.first_name ?? '' };
 }
 
 /** Drafts emails for contacts marked pz_want=1 that have none yet. */

@@ -32,7 +32,7 @@ export async function extraTask(task: string, p: P, db: SupabaseClient): Promise
       if (error) return Response.json({ step: 'campaign', error: error.message }, { status: 500 });
       const { error: e2 } = await db.from('campaign_steps').insert([
         { campaign_id: PZ_CAMPAIGN, user_id: own, position: 0, wait_days: 0, subject: '{{pz_subject}}', body: '{{pz_body}}' },
-        { campaign_id: PZ_CAMPAIGN, user_id: own, position: 1, wait_days: 3, subject: '{{pz_subject}}', body: 'Hi {{pz_name|there}},\n\nJust bringing this back to the top of your inbox in case it got buried over the holidays.\n\nI\'d still love to share that feedback for {{scan_store|your store}}, to help you build a strong foundation going into 2027. Would that be okay?\n\nWarm wishes,\nMr Abdul\nEcomertry Digital' },
+        { campaign_id: PZ_CAMPAIGN, user_id: own, position: 1, wait_days: 3, subject: '{{pz_subject}}', body: 'Hi {{pz_name|there}},\n\nJust bringing this back to the top of your inbox in case it got buried over the holidays.\n\nI\'d still love to share that feedback for {{scan_store|your store}}, to help you build a strong foundation going into 2027. Would that be okay?' },
       ] as never);
       if (e2) return Response.json({ step: 'steps', error: e2.message }, { status: 500 });
     }
