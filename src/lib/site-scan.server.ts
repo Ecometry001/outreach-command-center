@@ -107,7 +107,12 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
     type Row = { list_id: string; campaigns: { state: string; campaign_steps: { position: number; body: string }[] } };
     listIds = [...new Set(((data ?? []) as unknown as Row[]).filter(r => r.campaigns.state === 'draft' || r.campaigns.campaign_steps.some(st => st.position === 0 && st.body.includes('scan_line'))).map(r => r.list_id))];
   }
-  if (!listIds.length) return { scanned: 0, skipped: 0, remaining: 0, log: [] as string[] };
+  if (!listIds.length) {
+    // Nothing new to scan: spend the time on the store error check instead.
+    const log: string[] = [];
+    if (!opts.listId) { const e = await errorScan(db, opts.budgetMs - (Date.now() - started) - 2000).catch(() => null); if (e?.done) log.push(`error-checked ${e.done} stores`); }
+    return { scanned: 0, skipped: 0, remaining: 0, log };
+  }
   let scanned = 0, skipped = 0;
   const log: string[] = [];
   const skipLists = new Map<string, Promise<string>>(); // shared promise = only one skip list is ever made per list
@@ -185,7 +190,37 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
   if (opts.userId) rq = rq.eq('user_id', opts.userId);
   const { count } = await rq;
   if (scanned) log.push(`scanned ${scanned} stores (${skipped} skipped: site down, locked or no products)`);
+  const left = opts.budgetMs - (Date.now() - started) - 2000;
+  if (!opts.listId && left > 9000) { const e = await errorScan(db, left).catch(() => null); if (e?.done) log.push(`error-checked ${e.done} stores`); }
   return { scanned, skipped, remaining: count ?? 0, log };
 }
 
 export const scanAdmin = admin;
+
+/** Error check for stores marked err_want=1: home page + product list, results in err_list / err_count. */
+export async function errorScan(db: SupabaseClient, budgetMs: number, concurrency = 20) {
+  const { storeErrors } = await import('./store-errors');
+  const stop = Date.now() + budgetMs; let done = 0; const seen = new Set<string>();
+  while (Date.now() < stop - 6000) {
+    const { data } = await db.from('contacts').select('id,user_id,list_id,company,website,email,custom_fields').eq('custom_fields->>err_want', '1').is('custom_fields->>err_at', null).limit(concurrency * 2 + seen.size);
+    const batch = ((data ?? []) as unknown as Contact[]).filter(c => !seen.has(c.id)).slice(0, concurrency * 2);
+    if (!batch.length) break;
+    batch.forEach(c => seen.add(c.id));
+    await Promise.all(batch.map(async c => {
+      const host = hostOf(c);
+      let errs: { key: string; text: string }[] = []; let note = '';
+      if (host) {
+        const [h0, j] = await Promise.all([get(`https://${host}`, 7000), get(`https://${host}/products.json?limit=60`, 7000)]);
+        let h = h0;
+        if (BLOCKED.has(h.status) || h.status === -1) h = (await viaProxy(`https://${host}`)) ?? h;
+        let prods: unknown[] | null = null;
+        try { prods = j.status === 200 ? ((JSON.parse(j.text) as { products?: unknown[] }).products ?? null) : null; } catch { prods = null; }
+        if (h.status === 200) errs = storeErrors(h.text, prods as never); else note = `site ${h.status}`;
+      } else note = 'no website';
+      const custom = { ...(c.custom_fields ?? {}), err_at: new Date().toISOString(), err_count: String(errs.length), err_keys: errs.map(e => e.key).join(','), err_list: errs.map(e => e.text).join(' || '), err_note: note };
+      await db.from('contacts').update({ custom_fields: custom }).eq('id', c.id);
+      done++;
+    }));
+  }
+  return { done };
+}
