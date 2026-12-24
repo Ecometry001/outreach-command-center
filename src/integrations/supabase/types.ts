@@ -14,6 +14,94 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_clients: {
+        Row: {
+          client_id: string
+          created_at: string
+          name: string
+          redirect_uris: string[]
+        }
+        ComputedFields: never
+        Insert: {
+          client_id: string
+          created_at?: string
+          name: string
+          redirect_uris: string[]
+        }
+        Update: {
+          client_id?: string
+          created_at?: string
+          name?: string
+          redirect_uris?: string[]
+        }
+        Relationships: []
+      }
+      ai_connections: {
+        Row: {
+          access: string
+          access_expires_at: string | null
+          access_hash: string | null
+          client_id: string | null
+          code_challenge: string | null
+          code_expires_at: string | null
+          code_hash: string | null
+          created_at: string
+          id: string
+          last_used_at: string | null
+          name: string
+          prev_refresh_hash: string | null
+          redirect_uri: string | null
+          refresh_hash: string | null
+          refreshed_at: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          access?: string
+          access_expires_at?: string | null
+          access_hash?: string | null
+          client_id?: string | null
+          code_challenge?: string | null
+          code_expires_at?: string | null
+          code_hash?: string | null
+          created_at?: string
+          id?: string
+          last_used_at?: string | null
+          name: string
+          prev_refresh_hash?: string | null
+          redirect_uri?: string | null
+          refresh_hash?: string | null
+          refreshed_at?: string | null
+          user_id: string
+        }
+        Update: {
+          access?: string
+          access_expires_at?: string | null
+          access_hash?: string | null
+          client_id?: string | null
+          code_challenge?: string | null
+          code_expires_at?: string | null
+          code_hash?: string | null
+          created_at?: string
+          id?: string
+          last_used_at?: string | null
+          name?: string
+          prev_refresh_hash?: string | null
+          redirect_uri?: string | null
+          refresh_hash?: string | null
+          refreshed_at?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ai_connections_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "ai_clients"
+            referencedColumns: ["client_id"]
+          },
+        ]
+      }
       ai_usage: {
         Row: {
           day: string
@@ -574,6 +662,91 @@ export type Database = {
           warmup_enabled?: boolean
           warmup_max_per_day?: number
           warmup_started_at?: string | null
+        }
+        Relationships: []
+      }
+      lead_searches: {
+        Row: {
+          blocked: number
+          checked: number
+          country: string
+          created_at: string
+          found: number
+          id: string
+          keywords: string[]
+          list_id: string | null
+          locked_until: string
+          niche: string
+          note: string
+          state: NonNullable<Json>
+          status: string
+          target: number
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          blocked?: number
+          checked?: number
+          country?: string
+          created_at?: string
+          found?: number
+          id?: string
+          keywords?: string[]
+          list_id?: string | null
+          locked_until?: string
+          niche: string
+          note?: string
+          state?: NonNullable<Json>
+          status?: string
+          target: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          blocked?: number
+          checked?: number
+          country?: string
+          created_at?: string
+          found?: number
+          id?: string
+          keywords?: string[]
+          list_id?: string | null
+          locked_until?: string
+          niche?: string
+          note?: string
+          state?: NonNullable<Json>
+          status?: string
+          target?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lead_searches_list_id_fkey"
+            columns: ["list_id"]
+            isOneToOne: false
+            referencedRelation: "contact_lists"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      lead_source: {
+        Row: {
+          blocks: NonNullable<Json>
+          id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          blocks: NonNullable<Json>
+          id: string
+          updated_at?: string
+        }
+        Update: {
+          blocks?: NonNullable<Json>
+          id?: string
+          updated_at?: string
         }
         Relationships: []
       }
@@ -1146,6 +1319,14 @@ export type Database = {
     }
     Functions: {
       activity_overview: { Args: Record<PropertyKey, never>; Returns: Json }
+      ai_launch_campaign: {
+        Args: { p_id: string; p_user: string }
+        Returns: undefined
+      }
+      ai_save_campaign: {
+        Args: { p_data: Json; p_user: string }
+        Returns: string
+      }
       campaign_insights: { Args: { p_campaign: string }; Returns: Json }
       claim_send: {
         Args: { p_enrollment: string; p_gap: number; p_inbox: string }
@@ -1239,6 +1420,7 @@ export type Database = {
           unread: number
         }[]
       }
+      message_totals: { Args: { p_user: string }; Returns: Json }
       refresh_mailbox_thread: {
         Args: { p_inbox: string; p_thread: string }
         Returns: undefined
@@ -1251,6 +1433,7 @@ export type Database = {
       signup_available: { Args: Record<PropertyKey, never>; Returns: boolean }
       take_ai_quota: { Args: { p_units: number }; Returns: number }
       verify_engine_token: { Args: { p_token: string }; Returns: boolean }
+      workspace_counts: { Args: { p_user: string }; Returns: Json }
       workspace_stats: { Args: { p_days?: number }; Returns: Json }
     }
     Enums: {
