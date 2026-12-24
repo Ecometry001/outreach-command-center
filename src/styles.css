@@ -226,7 +226,10 @@ body { background-image: radial-gradient(ellipse 80% 50% at 50% -10%, color-mix(
 :root { --chart-replies: #c1f06c; } :root[data-look='day'] { --chart-replies: #e08a00; } :root[data-look='evening'] { --chart-replies: #7fe0b2; }
 /* Night shines a little. */
 :root:not([data-look='day']):not([data-look='evening']) .button.primary { box-shadow: 0 0 22px color-mix(in oklab, var(--primary) 30%, transparent); }
-:root:not([data-look='day']):not([data-look='evening']) .brand-mark { box-shadow: 0 0 20px color-mix(in oklab, #1fe0a4 42%, transparent); }
+/* The logo tile matches the browser tab icon drawn in src/lib/look.ts. */
+:root:not([data-look='day']):not([data-look='evening']) .brand-mark { background: linear-gradient(150deg, #0b3a2b, #041a12); color: #4ff0b8; box-shadow: 0 0 0 1px #1fe0a466, 0 0 20px color-mix(in oklab, #1fe0a4 42%, transparent); }
+:root[data-look='evening'] .brand-mark { background: linear-gradient(150deg, #ff9a3d, #e0301e); color: #fff; }
+:root[data-look='day'] .brand-mark { box-shadow: 0 0 0 1px #ffffff59; }
 :root[data-look='day'] .panel, :root[data-look='day'] .stat-card { box-shadow: 0 1px 2px rgb(6 60 42 / 5%), 0 8px 24px rgb(6 60 42 / 5%); }
 .look-menu { position: relative; display: inline-flex; }
 .look-button { position: relative; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--foreground); }
