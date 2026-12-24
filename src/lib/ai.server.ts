@@ -43,7 +43,7 @@ export async function ask(messages: Message[], temperature = 0.7, fast = false):
     for (const model of fast ? FAST(MODELS) : MODELS) {
       const res = await post(GATEWAY, lovable, model, messages, temperature, fast ? 15_000 : 30_000);
       if (res.ok) return answer(res);
-      if (res.status === 429) throw new Error('AI is busy right now. Please try again in a minute.');
+      if (res.status === 429) { lovableOutUntil = Date.now() + 60_000; break; } // Lovable is busy: use the Google key meanwhile
       if (res.status === 402) { lovableOutUntil = Date.now() + 10 * 60_000; break; } // allowance used up: use the Google key for the next 10 minutes, then try Lovable again
       if (res.status !== 404 && res.status !== 400) throw new Error(`AI request failed (${res.status}).`);
     }

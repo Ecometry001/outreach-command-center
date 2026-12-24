@@ -40,7 +40,7 @@ export async function writeOne(c: C) {
   const facts = [`Store name: ${f['scan_store'] || c.company || host}`, `Website: ${host}`, f['sr_country'] && `Country: ${f['sr_country']}`, f['sr_niche'] && `Niche: ${f['sr_niche']}`, f['sr_industry'] && `Industry: ${f['sr_industry']}`, f['sr_products'] && `Products listed: ${f['sr_products']}`, f['sr_collections'] && `Collections: ${f['sr_collections']}`, f['sr_instagram'] && 'Has an Instagram page', f['sr_tiktok'] && 'Has a TikTok page'].filter(Boolean).join('\n');
   const text = `${facts}\n\nProduct names: ${titles.join(' | ')}\n\nHOMEPAGE TEXT:\n${plain(home.text).slice(0, 3500)}\n\nABOUT PAGE TEXT:\n${about.status === 200 ? plain(about.text).slice(0, 3000) : '(no about page)'}`;
   const { askJson } = await import('./ai.server');
-  const r = await askJson<{ ok: boolean; reason?: string; first_name?: string; subject?: string; body?: string }>([{ role: 'system', content: SYSTEM }, { role: 'user', content: text }], 0.6);
+  const r = await askJson<{ ok: boolean; reason?: string; first_name?: string; subject?: string; body?: string }>([{ role: 'system', content: SYSTEM }, { role: 'user', content: text }], 0.6, true);
   if (!r.ok || !r.body || !r.subject) return { ok: false, reason: r.reason || 'no draft' };
   const body = r.body.trim().replace(/\n+\s*(warm wishes|best wishes|best regards|kind regards|best|regards|cheers)[,!]?\s*(\n[^\n]{0,40}){0,3}\s*$/i, '').trim();
   return { ok: true, subject: r.subject.trim().replace(/^re:\s*/i, ''), body, first_name: r.first_name ?? '' };
