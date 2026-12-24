@@ -8,18 +8,12 @@ const boot = () => {
   new Function('window', 'document', LOOK_BOOT)(w, d); api = w.__look!;
 };
 beforeEach(() => { store = {}; broken = false; boot(); });
-const lagos = { lat: 6.5, lon: 3.4 }, auto = { mode: 'auto' as const, weather: false };
-const at = (iso: string) => new Date(iso);
+const auto = { mode: 'auto' as const, weather: false };
 describe('look', () => {
-  it('follows the clock without a location', () => {
-    const h = (hh: number, mm = 0) => api.pick(new Date(2026, 11, 24, hh, mm), auto);
-    expect([h(5), h(6, 30), h(12), h(17, 29), h(17, 30), h(19, 29), h(19, 30), h(23)]).toEqual(['night', 'day', 'day', 'day', 'evening', 'evening', 'night', 'night']);
-  });
-  it('follows the real sun with a location', () => {
-    const p = { ...auto, place: lagos }; // sunrise about 05:55 UTC, sunset about 17:39 UTC
-    expect(['2026-12-24T04:30Z', '2026-12-24T06:30Z', '2026-12-24T12:00Z', '2026-12-24T17:20Z', '2026-12-24T17:50Z', '2026-12-24T19:00Z'].map(t => api.pick(at(t), p))).toEqual(['night', 'day', 'day', 'evening', 'evening', 'night']);
-    expect(Math.abs(api.height(at('2026-12-24T17:39Z'), 6.5, 3.4))).toBeLessThan(2);
-    expect(api.height(at('2026-06-21T12:00Z'), 51.48, 0)).toBeCloseTo(62, 0);
+  it('follows the clock, with or without a location', () => {
+    const h = (hh: number, mm = 0) => [auto, { ...auto, weather: true, place: { lat: 6.5, lon: 3.4 } }].map(p => api.pick(new Date(2026, 11, 24, hh, mm), p)).join();
+    const both = (l: string) => `${l},${l}`;
+    expect([h(0), h(6, 29), h(6, 30), h(13, 59), h(14), h(19, 59), h(20), h(23, 59)]).toEqual(['night', 'night', 'day', 'day', 'evening', 'evening', 'night', 'night'].map(both));
   });
   it('keeps one look when asked, and remembers it', () => {
     api.save({ mode: 'evening', weather: false }); expect(attrs['data-look']).toBe('evening');
