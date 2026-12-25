@@ -27,6 +27,18 @@ Subject: short, warm, personal, under 8 words, with their first name or store na
 If the store text is mostly not in English, or there is too little real content to write something specific and true, answer {"ok": false, "reason": "..."}.
 Answer only with JSON: {"ok": true, "first_name": "", "subject": "", "body": ""}`;
 
+const clean = (t: string) => t.replace(/\s*[-–|].*$/, '').replace(/\s+/g, ' ').trim();
+function template(store: string, titles: string[], niche: string) {
+  const picks = [...new Set(titles.map(clean).filter(t => t.length > 2 && t.length < 50 && !/example|sample|test|gift card/i.test(t)))].slice(0, 3);
+  if (!picks.length) return { ok: false, reason: 'too little content' };
+  const list = picks.length === 1 ? picks[0] : `${picks.slice(0, -1).join(', ')} and ${picks.at(-1)}`;
+  const n = niche.split(/[>,/]/).at(-1)?.trim().toLowerCase() ?? '';
+  const nicheLine = n ? `You've chosen a great space too. People love discovering new ${n} brands, especially at the start of a new year.` : 'You\'ve chosen a great time to launch, too. People love discovering new brands at the start of a new year.';
+  const body = `Hi there,\n\nI hope you're well and enjoying the holidays, and congratulations on launching ${store}!\n\nI came across your store this week and really liked what I saw. ${list} stood out to me, and you can tell real thought went into putting the collection together. ${nicheLine}\n\nBecause I can see the potential in what you're building, I'd love to share some feedback: a few things that would help you build a strong foundation from the start, so ${store} grows steadily and 2027 becomes a really productive year for you.\n\nWould it be okay if I share it with you?`;
+  return { ok: true, subject: `Congrats on launching ${store}`, body, first_name: '' };
+}
+
+let aiDownUntil = 0; // after the AI says it is at its limit, use the template for a while
 export async function writeOne(c: C) {
   const host = (c.website || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim();
   if (!host) return { ok: false, reason: 'no website' };
@@ -40,7 +52,11 @@ export async function writeOne(c: C) {
   const facts = [`Store name: ${f['scan_store'] || c.company || host}`, `Website: ${host}`, f['sr_country'] && `Country: ${f['sr_country']}`, f['sr_niche'] && `Niche: ${f['sr_niche']}`, f['sr_industry'] && `Industry: ${f['sr_industry']}`, f['sr_products'] && `Products listed: ${f['sr_products']}`, f['sr_collections'] && `Collections: ${f['sr_collections']}`, f['sr_instagram'] && 'Has an Instagram page', f['sr_tiktok'] && 'Has a TikTok page'].filter(Boolean).join('\n');
   const text = `${facts}\n\nProduct names: ${titles.join(' | ')}\n\nHOMEPAGE TEXT:\n${plain(home.text).slice(0, 3500)}\n\nABOUT PAGE TEXT:\n${about.status === 200 ? plain(about.text).slice(0, 3000) : '(no about page)'}`;
   const { askJson } = await import('./ai.server');
-  const r = await askJson<{ ok: boolean; reason?: string; first_name?: string; subject?: string; body?: string }>([{ role: 'system', content: SYSTEM }, { role: 'user', content: text }], 0.6, true);
+  const lang = (f['sr_language'] || '').toLowerCase();
+  if (lang && !lang.startsWith('en')) return { ok: false, reason: 'not English' };
+  let r: { ok: boolean; reason?: string; first_name?: string; subject?: string; body?: string };
+  try { if (Date.now() < aiDownUntil) throw new Error('AI resting'); r = await askJson<{ ok: boolean; reason?: string; first_name?: string; subject?: string; body?: string }>([{ role: 'system', content: SYSTEM }, { role: 'user', content: text }], 0.6, true);
+  } catch (e) { if (!(e instanceof Error && e.message === 'AI resting')) aiDownUntil = Date.now() + 15 * 60_000; r = template(f['scan_store'] || c.company || host, titles, f['sr_niche'] || f['sr_industry'] || ''); } // AI at its limit: same message, built from the store's own data
   if (!r.ok || !r.body || !r.subject) return { ok: false, reason: r.reason || 'no draft' };
   const body = r.body.trim().replace(/\n+\s*(warm wishes|best wishes|best regards|kind regards|best|regards|cheers)[,!]?\s*(\n[^\n]{0,40}){0,3}\s*$/i, '').trim();
   return { ok: true, subject: r.subject.trim().replace(/^re:\s*/i, ''), body, first_name: r.first_name ?? '' };
