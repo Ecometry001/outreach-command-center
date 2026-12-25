@@ -160,3 +160,29 @@ export async function gmailRawChunk(user: string, secret: string, srv: { imap_ho
     return { uid, size: sz, data: Buffer.from(data, 'latin1').toString('base64') };
   } finally { s.close(); }
 }
+
+/**
+ * Spam check for one inbox: replies (messages answering one of ours) that Gmail put in Spam are moved back to the Inbox,
+ * where the normal sync picks them up; delivery notices (bounces) found in Spam go to Trash.
+ * Promotions and Updates are part of the Inbox in IMAP, so the normal sync already reads them.
+ */
+export async function rescueSpam(user: string, secret: string, srv: { imap_host?: string; imap_port?: number }, days = 21) {
+  const s = session(srv.imap_host || 'imap.gmail.com', srv.imap_port || 993);
+  const out = { rescued: 0, bounces: 0 };
+  try {
+    await s.ready();
+    await s.cmd(`LOGIN ${q(user)} ${q(secret)}`);
+    const list = await s.cmd('LIST "" "*"');
+    const junk = /\\Junk[^\r\n]*"([^"]+)"\r\n/.exec(list)?.[1];
+    const trashBox = /\\Trash[^\r\n]*"([^"]+)"\r\n/.exec(list)?.[1] ?? '[Gmail]/Trash';
+    if (!junk) return out;
+    await s.cmd(`SELECT ${q(junk)}`);
+    const since = new Date(Date.now() - days * 86400000);
+    const d = `${since.getUTCDate()}-${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][since.getUTCMonth()]}-${since.getUTCFullYear()}`;
+    const bounce = uids(await s.cmd(`UID SEARCH SINCE ${d} OR FROM "mailer-daemon" FROM "postmaster"`));
+    if (bounce.length) { await s.cmd(`UID MOVE ${bounce.join(',')} ${q(trashBox)}`); out.bounces = bounce.length; }
+    const replies = uids(await s.cmd(`UID SEARCH SINCE ${d} HEADER In-Reply-To ""`));
+    if (replies.length) { await s.cmd(`UID MOVE ${replies.join(',')} INBOX`); out.rescued = replies.length; }
+    return out;
+  } finally { s.close(); }
+}
