@@ -24,7 +24,7 @@ Structure (about 130 to 180 words):
 5. Ask permission: "Would it be okay if I share it with you?"
 End the body with that question. Do not add any sign-off, name or signature (it is added automatically).
 Subject: short, warm, personal, under 8 words, with their first name or store name. Make it specific to this store and vary the wording: do not use the phrase "I love what you're building"; for example "Your Puerto Rico wellness tees, Lizamarie", "Congrats on launching Eden Acres Farm", "A note on Uplyen's travel cases". No "Re:", no emojis, no all caps.
-If the store text is mostly not in English, or there is too little real content to write something specific and true, answer {"ok": false, "reason": "..."}.
+Write the subject and the whole email in the main language of the store text (for example French for a French store, German for a German store); if the store is in English or you are unsure, write in English. Translate the meaning naturally, keeping the same warm tone and structure. Only if there is too little real content to write anything specific and true, answer {"ok": false, "reason": "..."}.
 Answer only with JSON: {"ok": true, "first_name": "", "subject": "", "body": ""}`;
 
 const clean = (t: string) => { let x = t.replace(/\s*\|.*$/, '').replace(/\s+/g, ' ').trim(); if (x.length > 45) x = x.replace(/\s+[-–—:(].*$/, '').trim(); return x.replace(/\s+[-–—]\s+/g, ' '); };
@@ -53,7 +53,7 @@ export async function writeOne(c: C) {
   const text = `${facts}\n\nProduct names: ${titles.join(' | ')}\n\nHOMEPAGE TEXT:\n${plain(home.text).slice(0, 3500)}\n\nABOUT PAGE TEXT:\n${about.status === 200 ? plain(about.text).slice(0, 3000) : '(no about page)'}`;
   const { askJson } = await import('./ai.server');
   const lang = (f['sr_language'] || '').toLowerCase();
-  if (lang && !lang.startsWith('en')) return { ok: false, reason: 'not English' };
+  void lang;
   let r: { ok: boolean; reason?: string; first_name?: string; subject?: string; body?: string };
   try { if (Date.now() < aiDownUntil) throw new Error('AI resting'); r = await askJson<{ ok: boolean; reason?: string; first_name?: string; subject?: string; body?: string }>([{ role: 'system', content: SYSTEM }, { role: 'user', content: text }], 0.6, true);
   } catch (e) { if (!(e instanceof Error && e.message === 'AI resting')) aiDownUntil = Date.now() + 15 * 60_000; r = template(f['scan_store'] || c.company || host, titles, f['sr_niche'] || f['sr_industry'] || ''); } // AI at its limit: same message, built from the store's own data
