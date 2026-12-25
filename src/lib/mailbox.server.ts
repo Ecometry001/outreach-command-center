@@ -154,6 +154,8 @@ async function syncFolder(session: MailboxSession, inbox: Inbox, folder: Folder,
   log.push(`${inbox.email} ${folder}: +${added} (${state.stored} saved${state.done ? ', history complete' : ''})`);
 }
 
+const spamChecked = new Map<string, number>(); // Spam is checked at most every 10 minutes per inbox
+
 /** Runs from the engine every minute (and from "Sync now"). Each inbox is claimed so two runs never sync it at once. */
 export async function syncHistory(budgetMs = 40000, userId?: string) {
   const started = Date.now();
@@ -174,7 +176,10 @@ export async function syncHistory(budgetMs = 40000, userId?: string) {
     }
     let session: MailboxSession | null = null;
     try {
-      session = await openMailbox(inbox.email, await passwordFor(inbox.id), inbox);
+      const pw = await passwordFor(inbox.id);
+      // Replies Gmail put in Spam go back to the Inbox first, so this sync reads them too.
+      if (userId || Date.now() - (spamChecked.get(inbox.id) ?? 0) > 10 * 60000) try { spamChecked.set(inbox.id, Date.now()); const { rescueSpam } = await import('./gmail-tidy.server'); const r = await rescueSpam(inbox.email, pw, inbox); if (r.rescued || r.bounces) log.push(`${inbox.email}: ${r.rescued} replies moved out of Spam, ${r.bounces} bounces in Spam trashed`); } catch { /* spam check is best effort */ }
+      session = await openMailbox(inbox.email, pw, inbox);
       for (const folder of ['inbox', 'sent'] as const) await syncFolder(session, inbox, folder, limits.get(inbox.user_id)!, deadline, log);
     } catch (error) {
       const message = mailError(error);
