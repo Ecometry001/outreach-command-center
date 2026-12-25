@@ -27,9 +27,9 @@ Subject: short, warm, personal, under 8 words, with their first name or store na
 If the store text is mostly not in English, or there is too little real content to write something specific and true, answer {"ok": false, "reason": "..."}.
 Answer only with JSON: {"ok": true, "first_name": "", "subject": "", "body": ""}`;
 
-const clean = (t: string) => t.replace(/\s*[-–|].*$/, '').replace(/\s+/g, ' ').trim();
+const clean = (t: string) => { let x = t.replace(/\s*\|.*$/, '').replace(/\s+/g, ' ').trim(); if (x.length > 45) x = x.replace(/\s+[-–—:(].*$/, '').trim(); return x.replace(/\s+[-–—]\s+/g, ' '); };
 function template(store: string, titles: string[], niche: string) {
-  const picks = [...new Set(titles.map(clean).filter(t => t.length > 2 && t.length < 50 && !/example|sample|test|gift card/i.test(t)))].slice(0, 3);
+  const picks = [...new Set(titles.map(clean).filter(t => t.length > 2 && t.length <= 48 && !/example|sample|test|gift card/i.test(t)))].slice(0, 3);
   if (!picks.length) return { ok: false, reason: 'too little content' };
   const list = picks.length === 1 ? picks[0] : `${picks.slice(0, -1).join(', ')} and ${picks.at(-1)}`;
   const n = niche.split(/[>,/]/).at(-1)?.trim().toLowerCase() ?? '';
