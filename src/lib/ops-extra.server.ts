@@ -63,5 +63,9 @@ export async function extraTask(task: string, p: P, db: SupabaseClient): Promise
     ]);
     return Response.json({ marked: w.count, written_or_skipped: d.count, written_ok: ok.count, sent: sent.count, signatures: [...new Set(((inb.data ?? []) as { signature: string }[]).map(i => (i.signature ?? '').slice(0, 60)))] });
   }
+  if (task === 'notify_now') {
+    const { checkAndNotify } = await import('./notify.server');
+    return Response.json(await checkAndNotify(db));
+  }
   return null;
 }
