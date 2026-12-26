@@ -75,11 +75,12 @@ interested = they showed real interest (asked for price, demo, call, sample, det
         break; // AI busy or out of credits: try again next run
       }
     }
-    const { data: prev } = await admin.from('mailbox_leads').select('last_followup_at').eq('inbox_id', c.inbox_id).eq('thread_key', c.thread_key).maybeSingle();
-    const prevFollowup = (prev as { last_followup_at: string | null } | null)?.last_followup_at;
+    const { data: prev } = await admin.from('mailbox_leads').select('last_followup_at,send_now').eq('inbox_id', c.inbox_id).eq('thread_key', c.thread_key).maybeSingle();
+    const prevFollowup = (prev as { last_followup_at: string | null; send_now?: boolean } | null)?.last_followup_at;
+    const queued = !!(prev as { send_now?: boolean } | null)?.send_now; // a reply already approved for sending must never be wiped
     await admin.from('mailbox_leads').upsert({
       ...base, ai_status: status, ai_summary: summary,
-      ...(base.last_from === 'them' ? { draft_body: null, draft_at: null } : {}),
+      ...(base.last_from === 'them' && !queued ? { draft_body: null, draft_at: null } : {}),
       ...(prevFollowup && lastIn.sent_at > prevFollowup ? { followups_sent: 0 } : {}), // they answered: the follow-up count starts over
     }, { onConflict: 'inbox_id,thread_key' });
     checked++; if (FOLLOW.includes(status)) found++;
