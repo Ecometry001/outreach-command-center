@@ -138,10 +138,21 @@ function Page() {
 }
 
 function SyncStatus({ sync, inboxes, limit }: { sync: MailSync[]; inboxes: { id: string; email: string }[]; limit: number }) {
+  const [open, setOpen] = useState(false);
   if (!inboxes.length) return null;
+  // One short line by default; the per-inbox details only when asked (they used to bury the buyer replies).
+  const bad = inboxes.filter(i => sync.some(s => s.inbox_id === i.id && s.error));
+  const busy = inboxes.filter(i => !bad.includes(i) && sync.filter(s => s.inbox_id === i.id).some(s => !s.done));
+  if (!open) return (
+    <div className="sync-strip">
+      <span><b>{inboxes.length - bad.length} of {inboxes.length} inboxes up to date</b>{busy.length ? ` · ${busy.length} still loading older mail` : ''}{bad.length ? ` · ⚠ ${bad.length} need attention (${bad.map(i => i.email).join(', ')})` : ''}</span>
+      <button className="text-link" onClick={() => setOpen(true)}>Show details</button>
+    </div>
+  );
   const folder = (s?: MailSync) => !s ? 'waiting' : s.error ? `⚠ ${s.error}` : `${s.stored.toLocaleString()}${s.done ? '' : ` of ${Math.min(limit, s.total ?? limit).toLocaleString()}`}${s.done ? ' ✓' : '…'}`;
   return (
     <div className="sync-strip">
+      <button className="text-link" onClick={() => setOpen(false)}>Hide details</button>
       {inboxes.map(i => {
         const rows = sync.filter(s => s.inbox_id === i.id);
         return <span key={i.id}><b>{i.email}</b> · Inbox {folder(rows.find(r => r.folder === 'inbox'))} · Sent {folder(rows.find(r => r.folder === 'sent'))}</span>;

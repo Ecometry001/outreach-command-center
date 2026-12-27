@@ -32,15 +32,23 @@ export const getMailbox = createServerFn({ method: 'POST' }).middleware([require
   });
 
 export type ReplyItem = MailThread & { last_in: string; last_out: string | null; replied: boolean; ai_status: string | null };
+// Automatic answers (out of office, ticket received, holiday closures) and sales pitches are not buyer replies.
+const AUTO_TEXT = /(out of (the )?office|currently out of|on (annual )?leave|away (from|until)|holiday (break|hours|closure)|office will be closed|closed for the holidays|we.ve received your|we have received your|has been received|ticket|request #|auto-?reply|automatic reply|automated response|will get back to you (as soon|within)|respond within|rate the support|how would you rate|line of credit|financing for|loan offer|funding for your business)/i;
 const ROBOT = /(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?@|@accounts\.google\.com|@google\.com$|@shopify\.com$|@shop\.tiktok\.com$)/i;
 
 /** Every real conversation where the other person wrote back, split into "needs your reply" and "already replied", newest first. */
 export const getReplyBoard = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
   const db = untyped(context.supabase);
-  const [threads, leads] = await Promise.all([
+  const [threads, leads, blocked, alertTo] = await Promise.all([
     db.from('mailbox_thread_index').select('inbox_id,thread_key,subject,counterpart,counterpart_name,snippet,last_at,last_in_at,messages,unread,has_reply,has_bounce,has_auto,bounced_email').eq('has_reply', true).eq('has_sent', true).not('last_in_at', 'is', null).order('last_in_at', { ascending: false }).limit(1500),
     db.from('mailbox_leads').select('inbox_id,thread_key,ai_status,last_inbound_at,last_outbound_at').limit(5000),
+    db.from('suppressions').select('value').limit(20000),
+    db.from('app_settings').select('notify_email,alert_email').eq('user_id', context.userId).maybeSingle(),
   ]);
+  // People who said no (do-not-contact) and the owner's own alert address never land in "Needs your reply".
+  const said_no = new Set(((blocked.data ?? []) as { value: string }[]).map(r => r.value.toLowerCase()));
+  const a = alertTo.data as { notify_email?: string; alert_email?: string } | null;
+  const own = new Set([a?.notify_email, a?.alert_email].filter(Boolean).map(v => String(v).toLowerCase()));
   if (threads.error) throw new Error(threads.error.message);
   type T = MailThread & { last_in_at: string };
   type L = { inbox_id: string; thread_key: string; ai_status: string | null; last_inbound_at: string | null; last_outbound_at: string | null };
@@ -49,7 +57,9 @@ export const getReplyBoard = createServerFn({ method: 'POST' }).middleware([requ
   const items: ReplyItem[] = [];
   for (const row of (threads.data ?? []) as T[]) {
     const lead = leadBy.get(row.inbox_id + '|' + row.thread_key);
-    if (ROBOT.test(row.counterpart ?? '') || lead?.ai_status === 'ignore') continue;
+    const who = (row.counterpart ?? '').toLowerCase();
+    if (ROBOT.test(who) || own.has(who) || /^(New reply|\d+ new replies|Campaign (live|finished)|Test alert)/i.test(row.subject ?? '') || lead?.ai_status === 'ignore' || AUTO_TEXT.test(`${row.subject} ${row.snippet}`)) continue;
+    if (said_no.has(who) || (who.includes('@') && said_no.has(who.split('@')[1] ?? ''))) { items.push({ ...row, last_in: row.last_in_at, last_out: null, replied: true, ai_status: 'not_interested' }); continue; }
     const lastIn = Math.max(t(row.last_in_at), t(lead?.last_inbound_at));
     const outFromThread = t(row.last_at) > t(row.last_in_at) + 1000 ? t(row.last_at) : 0;
     const lastOut = Math.max(outFromThread, t(lead?.last_outbound_at));

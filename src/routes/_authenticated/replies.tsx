@@ -16,6 +16,7 @@ export const Route = createFileRoute('/_authenticated/replies')({
   component: Page,
 });
 
+const NOISE = /(out of (the )?office|currently out of|office will be closed|holiday (break|hours|closure)|we.ve received your|we have received your|has been received|ticket|request #|auto-?reply|automatic reply|automated response|how would you rate|line of credit|financing for|loan offer)/i;
 const LABELS = ['interested', 'not interested', 'follow up later'] as const;
 const AI: Record<string, string> = { interested: '🔥 Interested', question: '❓ Question', not_interested: '👎 Not interested', unsubscribe: '🚫 Unsubscribe', out_of_office: '🏖 Out of office', wrong_person: '↪ Wrong person', other: '• Other' };
 type R = { ai_category?: string | null; ai_summary?: string | null };
@@ -30,7 +31,9 @@ function Page() {
   const lastOut = new Map<string, number>();
   for (const t of board.data?.items ?? []) { const k = t.inbox_id + '|' + t.counterpart.toLowerCase(); const v = t.last_out ? new Date(t.last_out).getTime() : 0; if (v > (lastOut.get(k) ?? 0)) lastOut.set(k, v); }
   const answered = (r: { inbox_id: string; from_email: string; received_at: string }) => (lastOut.get(r.inbox_id + '|' + r.from_email.toLowerCase()) ?? 0) > new Date(r.received_at).getTime();
-  const replies = data.replies.filter(r => filter === 'all' || (filter === 'unread' ? r.unread : filter.startsWith('ai:') ? (r as R).ai_category === filter.slice(3) : r.label === filter)).sort((a, b) => (Number(answered(a)) - Number(answered(b))) || (new Date(b.received_at).getTime() - new Date(a.received_at).getTime()));
+  // Out-of-office notes, ticket confirmations, sales pitches and the app's own alert emails are not buyer replies.
+  const noise = (r: { from_email: string; subject: string; body: string; ai_category?: string | null }) => r.ai_category === 'out_of_office' || /^(New reply|\d+ new replies|Campaign (live|finished)|Test alert)/i.test(r.subject) || /\(alert\)$/.test(r.body.trim()) || NOISE.test(`${r.subject} ${r.body.slice(0, 400)}`);
+  const replies = data.replies.filter(r => (filter === 'ai:out_of_office' || !noise(r as never)) && (filter === 'all' || (filter === 'unread' ? r.unread : filter.startsWith('ai:') ? (r as R).ai_category === filter.slice(3) : r.label === filter))).sort((a, b) => (Number(answered(a)) - Number(answered(b))) || (new Date(b.received_at).getTime() - new Date(a.received_at).getTime()));
   const firstDone = replies.findIndex(answered);
   const inboxEmail = (id: string) => data.inboxes.find(i => i.id === id)?.email ?? '';
 
