@@ -63,6 +63,14 @@ export async function extraTask(task: string, p: P, db: SupabaseClient): Promise
     ]);
     return Response.json({ marked: w.count, written_or_skipped: d.count, written_ok: ok.count, sent: sent.count, signatures: [...new Set(((inb.data ?? []) as { signature: string }[]).map(i => (i.signature ?? '').slice(0, 60)))] });
   }
+  if (task === 'upload') { // puts a file (base64) into the public "showcase" storage bucket; returns its public address
+    const path = String(p['path'] ?? '').replace(/[^a-z0-9._/-]/gi, '');
+    if (!path || typeof p['b64'] !== 'string') return Response.json({ error: 'path and b64 are required' }, { status: 400 });
+    const bytes = Uint8Array.from(atob(String(p['b64'])), c => c.charCodeAt(0));
+    const { error } = await db.storage.from('showcase').upload(path, bytes, { contentType: String(p['type'] ?? 'application/octet-stream'), upsert: true, cacheControl: '31536000' });
+    if (error) return Response.json({ error: error.message }, { status: 500 });
+    return Response.json({ url: db.storage.from('showcase').getPublicUrl(path).data.publicUrl, bytes: bytes.length });
+  }
   if (task === 'notify_now') {
     const { checkAndNotify } = await import('./notify.server');
     return Response.json(await checkAndNotify(db));
