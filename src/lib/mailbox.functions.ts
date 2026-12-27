@@ -41,7 +41,7 @@ export const getReplyBoard = createServerFn({ method: 'POST' }).middleware([requ
   const db = untyped(context.supabase);
   const [threads, leads, alertTo] = await Promise.all([
     db.from('mailbox_thread_index').select('inbox_id,thread_key,subject,counterpart,counterpart_name,snippet,last_at,last_in_at,messages,unread,has_reply,has_bounce,has_auto,bounced_email').eq('has_reply', true).eq('has_sent', true).not('last_in_at', 'is', null).order('last_in_at', { ascending: false }).limit(1500),
-    db.from('mailbox_leads').select('inbox_id,thread_key,ai_status,last_inbound_at,last_outbound_at').limit(5000),
+    db.from('mailbox_leads').select('inbox_id,thread_key,counterpart,ai_status,last_inbound_at,last_outbound_at').limit(5000),
     db.from('app_settings').select('notify_email,alert_email').eq('user_id', context.userId).maybeSingle(),
   ]);
   // People who said no (do-not-contact) and the owner's own alert address never land in "Needs your reply".
@@ -57,6 +57,9 @@ export const getReplyBoard = createServerFn({ method: 'POST' }).middleware([requ
   type T = MailThread & { last_in_at: string };
   type L = { inbox_id: string; thread_key: string; ai_status: string | null; last_inbound_at: string | null; last_outbound_at: string | null };
   const leadBy = new Map(((leads.data ?? []) as L[]).map(l => [l.inbox_id + '|' + l.thread_key, l]));
+  // A reply sent from another inbox or as a fresh email (e.g. when the first inbox hit Gmail's limit) still counts as answered.
+  const outTo = new Map<string, number>();
+  for (const l of (leads.data ?? []) as (L & { counterpart: string | null })[]) { const k = (l.counterpart ?? '').toLowerCase(); const v = l.last_outbound_at ? new Date(l.last_outbound_at).getTime() : 0; if (k && v > (outTo.get(k) ?? 0)) outTo.set(k, v); }
   const t = (v?: string | null) => (v ? new Date(v).getTime() : 0);
   const items: ReplyItem[] = [];
   for (const row of (threads.data ?? []) as T[]) {
@@ -66,7 +69,7 @@ export const getReplyBoard = createServerFn({ method: 'POST' }).middleware([requ
     if (said_no.has(who) || (who.includes('@') && said_no.has(who.split('@')[1] ?? ''))) { items.push({ ...row, last_in: row.last_in_at, last_out: null, replied: true, ai_status: 'not_interested' }); continue; }
     const lastIn = Math.max(t(row.last_in_at), t(lead?.last_inbound_at));
     const outFromThread = t(row.last_at) > t(row.last_in_at) + 1000 ? t(row.last_at) : 0;
-    const lastOut = Math.max(outFromThread, t(lead?.last_outbound_at));
+    const lastOut = Math.max(outFromThread, t(lead?.last_outbound_at), outTo.get(who) ?? 0);
     items.push({ ...row, last_in: new Date(lastIn).toISOString(), last_out: lastOut ? new Date(lastOut).toISOString() : null, replied: lastOut > lastIn, ai_status: lead?.ai_status ?? null });
   }
   items.sort((a, b) => t(b.last_in) - t(a.last_in));
