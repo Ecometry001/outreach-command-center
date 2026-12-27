@@ -39,14 +39,18 @@ const ROBOT = /(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?
 /** Every real conversation where the other person wrote back, split into "needs your reply" and "already replied", newest first. */
 export const getReplyBoard = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
   const db = untyped(context.supabase);
-  const [threads, leads, blocked, alertTo] = await Promise.all([
+  const [threads, leads, alertTo] = await Promise.all([
     db.from('mailbox_thread_index').select('inbox_id,thread_key,subject,counterpart,counterpart_name,snippet,last_at,last_in_at,messages,unread,has_reply,has_bounce,has_auto,bounced_email').eq('has_reply', true).eq('has_sent', true).not('last_in_at', 'is', null).order('last_in_at', { ascending: false }).limit(1500),
     db.from('mailbox_leads').select('inbox_id,thread_key,ai_status,last_inbound_at,last_outbound_at').limit(5000),
-    db.from('suppressions').select('value').limit(20000),
     db.from('app_settings').select('notify_email,alert_email').eq('user_id', context.userId).maybeSingle(),
   ]);
   // People who said no (do-not-contact) and the owner's own alert address never land in "Needs your reply".
-  const said_no = new Set(((blocked.data ?? []) as { value: string }[]).map(r => r.value.toLowerCase()));
+  // Look up only the people on this board (the do-not-contact list has thousands of rows).
+  const people = [...new Set(((threads.data ?? []) as { counterpart: string | null }[]).flatMap(r => { const e = (r.counterpart ?? '').toLowerCase(); return e ? [e, e.split('@')[1] ?? ''] : []; }).filter(Boolean))];
+  const said_no = new Set<string>();
+  const chunks = Array.from({ length: Math.ceil(people.length / 150) }, (_, i) => people.slice(i * 150, i * 150 + 150));
+  for (const res of await Promise.all(chunks.map(c => db.from('suppressions').select('value').in('value', c))))
+    for (const r of (res.data ?? []) as { value: string }[]) said_no.add(r.value.toLowerCase());
   const a = alertTo.data as { notify_email?: string; alert_email?: string } | null;
   const own = new Set([a?.notify_email, a?.alert_email].filter(Boolean).map(v => String(v).toLowerCase()));
   if (threads.error) throw new Error(threads.error.message);
