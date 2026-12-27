@@ -7,8 +7,8 @@ import { settingsOptions } from '@/features/outreach/growth-data';
 import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { useWorkspace, useAction, Heading, Empty, when } from '@/features/outreach/ui';
-import { getThread, replyToEmail, updateRecord, runEngineNow } from '@/lib/outreach.functions';
-import { getReplyBoard } from '@/lib/mailbox.functions';
+import { getThread, replyToEmail, updateRecord } from '@/lib/outreach.functions';
+import { getReplyBoard, syncMailboxNow } from '@/lib/mailbox.functions';
 
 export const Route = createFileRoute('/_authenticated/replies')({
   head: () => pageHead('Replies'),
@@ -37,7 +37,7 @@ function Page() {
   return (
     <Shell title="Replies" unread={data.stats['unread'] ?? 0}>
       <Heading eyebrow="CONVERSATIONS" title="Replies from all inboxes" text="Only real replies land here. Auto-replies and bounces are filtered out, and follow-ups stop automatically."
-        action={<button className="button secondary" disabled={busy} onClick={() => run(() => runEngineNow(), r => `Checked inboxes. ${r.replies.join(' · ') || 'Nothing new.'}`)}><RefreshCw size={15} />{busy ? 'Checking…' : 'Check now'}</button>} />
+        action={<button className="button secondary" disabled={busy} onClick={() => run(() => syncMailboxNow(), r => `Checked all inboxes. ${r.log.slice(0, 6).join(' · ') || 'Nothing new.'}`).then(() => board.refetch())}><RefreshCw size={15} />{busy ? 'Checking…' : 'Check now'}</button>} />
       <div className="check-group">{['all', 'unread', 'ai:interested', 'ai:question', 'ai:not_interested', 'ai:out_of_office', ...LABELS.slice(2)].map(f => <label key={f}><input type="radio" name="filter" checked={filter === f} onChange={() => setFilter(f)} />{f.startsWith('ai:') ? AI[f.slice(3)] : f}</label>)}</div>
       <section className="panel">
         {replies.length === 0 ? <Empty icon={<MessagesSquare size={24} />} title="No replies yet" text="When someone answers one of your campaign emails, it shows up here." /> : (

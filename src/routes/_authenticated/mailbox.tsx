@@ -156,24 +156,41 @@ function ReplyBoard({ inboxEmail }: { inboxEmail: (id: string) => string }) {
   const [selected, setSelected] = useState<ReplyItem | null>(null);
   const [justReplied, setJustReplied] = useState<Set<string>>(new Set());
   const [showDone, setShowDone] = useState(true);
+  const [find, setFind] = useState('');
+  const [only, setOnly] = useState<'all' | 'todo' | 'hot' | 'today'>('all');
   const key = (t: ReplyItem) => t.inbox_id + '|' + t.thread_key;
-  const items = (board.data?.items ?? []).map(t => (justReplied.has(key(t)) ? { ...t, replied: true } : t));
+  const q = find.trim().toLowerCase();
+  const all = (board.data?.items ?? []).map(t => (justReplied.has(key(t)) ? { ...t, replied: true } : t));
+  const isHot = (t: ReplyItem) => t.ai_status === 'interested' || t.ai_status === 'question';
+  const items = all.filter(t => (!q || `${t.counterpart_name} ${t.counterpart} ${t.subject} ${t.snippet}`.toLowerCase().includes(q))
+    && (only === 'all' || (only === 'todo' && !t.replied) || (only === 'hot' && isHot(t)) || (only === 'today' && Date.now() - new Date(t.last_in).getTime() < 24 * 3600 * 1000)));
   const todo = items.filter(t => !t.replied);
   const done = items.filter(t => t.replied);
   const isNew = (t: ReplyItem) => Date.now() - new Date(t.last_in).getTime() < 24 * 3600 * 1000;
   const row = (t: ReplyItem, open: boolean) => (
     <button key={key(t)} className={`${open ? 'todo-row' : 'done-row'} ${selected && key(selected) === key(t) ? 'selected' : ''}`} onClick={() => setSelected(t)}>
-      <div className="mail-row-top"><strong>{t.unread > 0 && '● '}{t.counterpart_name || t.counterpart}{t.messages > 1 && <span className="mail-count">{t.messages}</span>}{open && isNew(t) && <span className="mail-badge new">NEW</span>}{!open && <span className="mail-badge reply">you replied</span>}</strong><small>{when(t.last_in)}</small></div>
+      <div className="mail-row-top"><strong>{t.unread > 0 && '● '}{t.counterpart_name || t.counterpart}{t.messages > 1 && <span className="mail-count">{t.messages}</span>}{open && isNew(t) && <span className="mail-badge new">NEW</span>}{isHot(t) && <span className="mail-badge reply">🔥 interested</span>}{!open && <span className="mail-badge reply">you replied</span>}</strong><small>{when(t.last_in)}</small></div>
       <p style={{ fontWeight: open ? 600 : 400 }}>{t.subject || '(no subject)'}</p>
       <p className="variable-help" style={{ margin: '4px 0 0' }}>{t.snippet}</p>
       <small className="variable-help">{t.counterpart} · in {inboxEmail(t.inbox_id)}</small>
     </button>
   );
+  const chip = (k: typeof only, label: string, n: number) => <button className={only === k ? 'on' : ''} onClick={() => setOnly(k)}>{label} ({n})</button>;
   return (
+    <>
+    <div className="mailbox-filters">
+      <input className="search-input" value={find} onChange={e => setFind(e.target.value)} placeholder="Search buyer, store, email or subject…" />
+      <div className="kind-chips" style={{ margin: 0 }}>
+        {chip('all', 'All buyers', all.length)}
+        {chip('todo', '🔴 Needs reply', all.filter(t => !t.replied).length)}
+        {chip('hot', '🔥 Interested', all.filter(isHot).length)}
+        {chip('today', '🆕 Last 24h', all.filter(t => Date.now() - new Date(t.last_in).getTime() < 24 * 3600 * 1000).length)}
+      </div>
+    </div>
     <section className="panel">
       {board.isLoading ? <p className="pagination-note">Loading replies…</p>
         : board.error ? <p className="error-note" style={{ padding: 20 }}>{(board.error as Error).message}</p>
-        : !items.length ? <Empty icon={<InboxIcon size={24} />} title="No buyer replies yet" text="When a store owner answers one of your emails, it shows up here at the top." />
+        : !items.length ? <Empty icon={<InboxIcon size={24} />} title={all.length ? 'No matching buyers' : 'No buyer replies yet'} text={all.length ? 'Try a different search or filter.' : 'When a store owner answers one of your emails, it shows up here at the top.'} />
         : (
           <div className={`reply-layout mailbox ${selected ? 'has-selection' : ''}`}>
             <div className="reply-list">
@@ -190,6 +207,7 @@ function ReplyBoard({ inboxEmail }: { inboxEmail: (id: string) => string }) {
           </div>
         )}
     </section>
+    </>
   );
 }
 

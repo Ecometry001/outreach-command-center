@@ -19,7 +19,7 @@ export const getMailbox = createServerFn({ method: 'POST' }).middleware([require
       db.rpc('mailbox_threads', { p_inbox: data.inbox_id, p_search: data.search || null, p_unread: data.unread, p_limit: 50, p_offset: data.offset, p_kind: data.kind }),
       db.from('mailbox_sync').select('inbox_id,folder,stored,total,done,error,synced_at'),
       db.from('app_settings').select('history_limit,auto_clean_bounces').eq('user_id', context.userId).maybeSingle(),
-      db.rpc('mailbox_kind_counts'),
+      (async () => { const { supabaseAdmin } = await import('@/integrations/supabase/client.server'); const { cached, mailKindCounts } = await import('./stats-cache.server'); const admin = untyped(supabaseAdmin); return cached(admin, context.userId, 'mail_kinds', () => mailKindCounts(admin, context.userId)).catch(() => ({})); })(),
     ]);
     if (threads.error) throw new Error(threads.error.message);
     return {
@@ -27,7 +27,7 @@ export const getMailbox = createServerFn({ method: 'POST' }).middleware([require
       sync: (sync.data ?? []) as MailSync[],
       historyLimit: (settings.data as { history_limit?: number } | null)?.history_limit ?? 1000,
       autoClean: (settings.data as { auto_clean_bounces?: boolean } | null)?.auto_clean_bounces ?? true,
-      counts: (((counts.data ?? []) as Record<string, number>[])[0] ?? {}) as Partial<Record<'replies' | 'bounces' | 'delays' | 'auto', number>>,
+      counts: (counts ?? {}) as Partial<Record<'replies' | 'bounces' | 'delays' | 'auto', number>>,
     };
   });
 
@@ -77,7 +77,9 @@ export const replyConversation = createServerFn({ method: 'POST' }).middleware([
 export const syncMailboxNow = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
   await owner(untyped(context.supabase));
   const { syncHistory } = await import('./mailbox.server');
-  return { log: await syncHistory(25000, context.userId) };
+  // 10 workers side by side: each claims the next inbox that isn't being synced, so all inboxes are covered quickly.
+  const logs = await Promise.all(Array.from({ length: 10 }, (_, i) => new Promise<string[]>(r => setTimeout(r, i * 150)).then(() => syncHistory(22000, context.userId).catch(() => [] as string[]))));
+  return { log: [...new Set(logs.flat().filter(l => !l.endsWith('already syncing')))] };
 });
 
 /** Moves bounce notices to Trash in every inbox (the dead addresses are already on the do-not-contact list). Call again while `remaining` > 0. */

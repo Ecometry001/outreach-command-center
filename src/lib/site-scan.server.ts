@@ -101,6 +101,7 @@ export async function scanSites(db: SupabaseClient, opts: { userId?: string; lis
   const started = Date.now();
   let listIds: string[] = [];
   const pre: string[] = [];
+  if (!opts.listId) { const { refreshStats } = await import('./stats-cache.server'); const st = await refreshStats(db, 20000).catch(() => []); if (st.length) pre.push(...st); }
   if (!opts.listId) { const { checkAndNotify } = await import('./notify.server'); const n = await checkAndNotify(db).catch(() => null); if (n && 'log' in n && n.log.length) pre.push(...n.log); }
   if (!opts.listId) { // personal notes to new stores come first: they feed a live campaign
     const { writePersonal } = await import('./personal-email.server');
