@@ -152,6 +152,7 @@ export type Database = {
           followup_mode: string
           followup_wait_days: number
           history_limit: number
+          notify_email: string | null
           offer: string
           scraper_api_key: string | null
           telegram_chat_id: string
@@ -172,6 +173,7 @@ export type Database = {
           followup_mode?: string
           followup_wait_days?: number
           history_limit?: number
+          notify_email?: string | null
           offer?: string
           scraper_api_key?: string | null
           telegram_chat_id?: string
@@ -191,6 +193,7 @@ export type Database = {
           followup_mode?: string
           followup_wait_days?: number
           history_limit?: number
+          notify_email?: string | null
           offer?: string
           scraper_api_key?: string | null
           telegram_chat_id?: string
@@ -326,6 +329,7 @@ export type Database = {
           max_gap: number
           min_gap: number
           name: string
+          notified_state: string | null
           send_target: number | null
           skip_contacted: boolean
           start_hour: number
@@ -345,6 +349,7 @@ export type Database = {
           max_gap?: number
           min_gap?: number
           name: string
+          notified_state?: string | null
           send_target?: number | null
           skip_contacted?: boolean
           start_hour?: number
@@ -363,6 +368,7 @@ export type Database = {
           max_gap?: number
           min_gap?: number
           name?: string
+          notified_state?: string | null
           send_target?: number | null
           skip_contacted?: boolean
           start_hour?: number
@@ -840,6 +846,7 @@ export type Database = {
           inbox_id: string
           kind: string
           message_id: string | null
+          notified_at: string | null
           references_header: string | null
           sent_at: string
           snippet: string
@@ -865,6 +872,7 @@ export type Database = {
           inbox_id: string
           kind?: string
           message_id?: string | null
+          notified_at?: string | null
           references_header?: string | null
           sent_at?: string
           snippet?: string
@@ -889,6 +897,7 @@ export type Database = {
           inbox_id?: string
           kind?: string
           message_id?: string | null
+          notified_at?: string | null
           references_header?: string | null
           sent_at?: string
           snippet?: string
@@ -1199,6 +1208,28 @@ export type Database = {
           },
         ]
       }
+      stats_cache: {
+        Row: {
+          name: string
+          updated_at: string
+          user_id: string
+          value: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          name: string
+          updated_at?: string
+          user_id: string
+          value: NonNullable<Json>
+        }
+        Update: {
+          name?: string
+          updated_at?: string
+          user_id?: string
+          value?: NonNullable<Json>
+        }
+        Relationships: []
+      }
       suppressions: {
         Row: {
           created_at: string
@@ -1421,6 +1452,7 @@ export type Database = {
         }[]
       }
       message_totals: { Args: { p_user: string }; Returns: Json }
+      message_totals_live: { Args: { p_user: string }; Returns: Json }
       refresh_mailbox_thread: {
         Args: { p_inbox: string; p_thread: string }
         Returns: undefined
@@ -1434,6 +1466,7 @@ export type Database = {
       take_ai_quota: { Args: { p_units: number }; Returns: number }
       verify_engine_token: { Args: { p_token: string }; Returns: boolean }
       workspace_counts: { Args: { p_user: string }; Returns: Json }
+      workspace_counts_live: { Args: { p_user: string }; Returns: Json }
       workspace_stats: { Args: { p_days?: number }; Returns: Json }
     }
     Enums: {
