@@ -106,4 +106,19 @@ describe('personalization only says what the store itself shows', () => {
   it('add-ons are never mentioned', () => {
     expect(representativeTitles([P('One-time Donation', ''), P('Shipping Protection', ''), P('Sacred Guide', '')], 'Shred', '<html>', 3)).toEqual(['Sacred Guide']);
   });
+  it('a homepage product outside the store\'s main line is never named', () => {
+    const jerseys = [...['Wild','Jets','Stars','Blues','Kings','Flames'].map(n => P(`${n} Reebok Jersey`, 'jersey')), P('Adjustable Spine Posture Corrector', '', 'posture')];
+    expect(itemNoun(jerseys)).toBe('jerseys');
+    expect(representativeTitles(jerseys, 'Mrmllr', '<a href="/products/posture">x</a>', 1)[0]).toMatch(/Jersey$/);
+  });
+  it('audience, room and adjective words never become the item', () => {
+    const lamps = ['Round Table', 'Side Table', 'Coffee Table', 'Hall Table'].map(n => P(`${n} for Living Room`));
+    expect(itemNoun(lamps)).toBe('tables');
+    const shoes = Array.from({ length: 6 }, (_, i) => P(`Nike Air Max ${['Alpha','Beta','Gamma','Delta','Omega','Sigma'][i]} Authentic`));
+    expect(itemNoun(shoes)).toBe('products');
+  });
+  it('payment add-ons are never named, and a foreign-language store gets no category word', () => {
+    expect(representativeTitles([P('Pay the balance', '')], 'X', '<html>', 1)).toEqual([]);
+    expect(analyzeStore({ company: 'Bijou', homeHtml: '<html lang="fr">', products: [P('Collier or', 'bijoux'), P('Bague argent', 'bijoux')] }).item).toBe('products');
+  });
 });

@@ -24,7 +24,7 @@ const pick = <T,>(list: T[], seed: string) => list[hash(seed) % list.length]!;
 
 const NOISE = /\b(20\d\d|new|hot|sale|christmas|xmas|black friday|exclusive|price|deal|deals|offer|time limited|gift ideas?|best ?seller|free shipping|limited|upgraded?|premium|high quality|fashion|trendy|women'?s|men'?s|for (women|men|girls|boys)|unisex|1pc|1 pcs|pcs|set of \d+)\b/gi;
 
-const ADDON = /shipping|protection|insurance|processing|priorit|gift ?card|\btip\b|warranty|route|deposit|custom (order|link)|test product|sample|e-?gift|donation/i;
+const ADDON = /shipping|protection|insurance|processing|priorit|gift ?card|\btip\b|warranty|route|deposit|custom (order|link)|test product|sample|e-?gift|donation|\bpay(ment)?\b|balance due|remaining balance/i;
 const CONNECT = /^(no|non|with|for|and|the|of|in|to|a|an|&|or|by|on)$/i;
 const TRAIL = /^(gift|gifts|adjustable|size|sizes|color|colors|colour|colours)$/i;
 
@@ -39,7 +39,7 @@ export function shortTitle(title: string, company = '') {
   if (words.length < all.length && words.length < 3) return ''; // a number was part of the name ("500 mL pack"): what is left is not a name
   const brand = company.toLowerCase().replace(/[^a-z0-9]/g, '');
   while (words.length > 2 && (words[0]!.toLowerCase() === brand || (/^[A-Z]{3,}$/.test(words[0]!) && words[1] !== '&'))) words = words.slice(1);
-  if (words.length > 6) { // "Round Open Toe Summer Sandals for Beach": cut only where the name naturally ends, never mid-phrase
+  if (words.length > 6) { // "Round Open-Toe Summer Sandals for Beach": cut only where the name naturally ends, never mid-phrase
     const at = words.findIndex((w, i) => i >= 2 && /^(for|with|in|by|featuring|compatible)$/i.test(w));
     if (at < 0) return '';
     words = words.slice(0, at);
@@ -59,11 +59,12 @@ const nounPlural = (cat: string) => { const words = cat.split(' '); return [...w
 
 /** A product type names the store's goods only when it covers a real share of what they sell. */
 const okType = (t: string) => { const w = t.trim().toLowerCase().replace(/ & .*/, ''); const parts = w.split(/\s+/); return parts.length <= 2 && parts.every(p => /^[a-z]{3,}$/.test(p) && !NOT_A_NOUN.test(p)) ? w : ''; };
-const NOT_HEAD = /^(set|sets|pack|packs|pair|kit|kits|bundle|black|white|red|blue|green|pink|grey|gray|brown|beige|large|small|medium|mini|size|color|colour|edition|collection|style|version|with|for|and|the|only|plus|pro|max|ultra)$/i;
+const NOT_HEAD = /^(set|sets|pack|packs|pair|kit|kits|bundle|black|white|red|blue|green|pink|grey|gray|brown|beige|large|small|medium|mini|size|color|colour|edition|collection|style|version|with|for|and|the|only|plus|pro|max|ultra|authentic|original|classic|essential|basic|vintage|deluxe|special|standard|regular|slim|light|lite|pure|natural|organic|universal|portable|adjustable|room|rooms|bedroom|bathroom|office|garden|yard|home|house|indoor|outdoor|travel|gifts?|lovers?|fans?|kids|adults|women|men|girls|boys|baby|dogs|cats|pets|puppy|puppies|kitten|car|cars)$/i;
 const headNoun = (title: string) => {
   const t = title.replace(/[\[(【].*?[\])】]/g, ' ').replace(/\s[-–—|:/]\s.*$|[|,–—:/].*$/, ' ').replace(NOISE, ' ').replace(/[^\p{L}' ]/gu, ' ').trim().split(/\s+/).filter(Boolean);
-  const w = (t.at(-1) ?? '').toLowerCase().replace(/'s$/, '');
-  return /^[a-z]{3,}$/.test(w) && !NOT_HEAD.test(w) && !NOT_A_NOUN.test(w) ? w : '';
+  const cut = t.findIndex((x, i) => i >= 1 && /^(for|with|in|by|on|featuring|compatible|and)$/i.test(x));
+  const w = ((cut > 0 ? t.slice(0, cut) : t).at(-1) ?? '').toLowerCase().replace(/'s$/, '');
+  return /^[a-z]{3,}$/.test(w) && !NOT_HEAD.test(w) && !NOT_A_NOUN.test(w) && !/(ive|ous|ful|less)$/.test(w) ? w : '';
 };
 const stem = (w: string) => w.replace(/ies$/, 'y').replace(/ie$/, 'y').replace(/(ss|x|ch|sh)es$/, '$1').replace(/([^s])s$/, '$1');
 const top = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
@@ -93,13 +94,15 @@ export function itemNoun(products: ScanProduct[], _fields: Record<string, string
  *  A mixed catalogue names nothing (better no product than a wrong one); a tiny catalogue names what it has. */
 export function representativeTitles(products: ScanProduct[], company: string, homeHtml: string | null, n = 1): string[] {
   const okTitle = (p: ScanProduct) => (ADDON.test(p.title) ? '' : shortTitle(p.title, company));
-  const byHandle = new Map(products.map(p => [p.handle, p]));
+  const g = dominantGoods(products);
+  const dominant = !!(g.type || g.head);
+  // when the store has a clear main line, only products of that line are ever named (a posture corrector is not a "jersey" store's product)
+  const pool = dominant ? products.filter(p => (g.type && okType(p.product_type ?? '') === g.type) || (g.head && headNoun(p.title) && stem(headNoun(p.title)) === g.head)) : products;
+  const byHandle = new Map(pool.map(p => [p.handle, p]));
   const picked: string[] = []; const push = (p: ScanProduct | undefined) => { const t = p ? okTitle(p) : ''; if (t && !picked.includes(t)) picked.push(t); };
   for (const m of (homeHtml ?? '').matchAll(/href="[^"]*\/products\/([a-z0-9][a-z0-9-]*)/gi)) { push(byHandle.get(m[1]!.toLowerCase())); if (picked.length >= n) return picked; }
-  const g = dominantGoods(products);
-  const main = products.filter(p => (g.type && okType(p.product_type ?? '') === g.type) || (g.head && headNoun(p.title) && stem(headNoun(p.title)) === g.head));
-  for (const p of main) { push(p); if (picked.length >= n) return picked; }
-  if (products.length <= 3) for (const p of products) { push(p); if (picked.length >= n) return picked; }
+  if (dominant) for (const p of pool) { push(p); if (picked.length >= n) return picked; }
+  if (products.length <= 3) for (const p of pool) { push(p); if (picked.length >= n) return picked; }
   return picked;
 }
 
@@ -138,7 +141,7 @@ export function analyzeStore(input: ScanInput): ScanResult {
   const company = storeName(input.company, (input.homeUrl ?? '').replace(/^https?:\/\//, '').replace(/\/.*$/, ''));
   const lang = (/<html[^>]*\blang="([a-z]{2})/i.exec(home)?.[1] ?? input.fields?.['language'] ?? 'en').toLowerCase();
   const product = lang === 'en' ? representativeTitles(products, company, input.homeHtml, 1)[0] ?? '' : '';
-  const item = itemNoun(products, input.fields);
+  const item = lang === 'en' ? itemNoun(products, input.fields) : 'products';
 
   const gaps: string[] = [];
   if (!facts.video) gaps.push(`there's no video on your product pages`);
