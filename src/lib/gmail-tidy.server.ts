@@ -26,9 +26,11 @@ function session(host: string, port: number) {
 const q = (s: string) => '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 const uids = (r: string) => (/\* SEARCH([^\r\n]*)/.exec(r)?.[1] ?? '').trim().split(/\s+/).filter(Boolean);
 
-export async function gmailTidy(user: string, secret: string, srv: { imap_host?: string; imap_port?: number }, trash: string[], star: string[], raw = '') {
+export async function gmailTidy(user: string, secret: string, srv: { imap_host?: string; imap_port?: number }, trash: string[], star: string[], raw = '', read: string[] = []) {
+  // A star entry written as "r<thread id>" only marks that thread as read (no star).
+  read = [...read, ...star.filter(t => /^r\d+$/.test(t)).map(t => t.slice(1))];
   const s = session(srv.imap_host || 'imap.gmail.com', srv.imap_port || 993);
-  const out = { trashed: 0, starred: 0, missing: 0, rawTrashed: 0 };
+  const out = { trashed: 0, starred: 0, read: 0, missing: 0, rawTrashed: 0 };
   try {
     await s.ready();
     await s.cmd(`LOGIN ${q(user)} ${q(secret)}`);
@@ -40,6 +42,12 @@ export async function gmailTidy(user: string, secret: string, srv: { imap_host?:
       if (!u.length) { out.missing++; continue; }
       await s.cmd(`UID STORE ${u.join(',')} +FLAGS (\\Seen \\Flagged)`);
       out.starred++;
+    }
+    for (const id of read.filter(t => /^\d+$/.test(t))) {
+      const u = uids(await s.cmd(`UID SEARCH X-GM-THRID ${id}`));
+      if (!u.length) { out.missing++; continue; }
+      await s.cmd(`UID STORE ${u.join(',')} +FLAGS (\\Seen)`);
+      out.read++;
     }
     for (const id of trash.filter(t => /^\d+$/.test(t))) {
       const u = uids(await s.cmd(`UID SEARCH X-GM-THRID ${id}`));
