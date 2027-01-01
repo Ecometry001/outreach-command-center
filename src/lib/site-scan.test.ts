@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { analyzeStore, shortTitle, itemNoun, storeName } from './site-scan';
+import { analyzeStore, shortTitle, itemNoun, storeName, representativeTitles } from './site-scan';
 
 const products = [{ title: '2026 New Women\'s Sterling Silver Moonstone Ring Adjustable Gift', handle: 'moon-ring', product_type: 'Ring' }, { title: 'Pearl Necklace', handle: 'pearl', product_type: 'Ring' }];
 
 describe('site scan', () => {
   it('shortens noisy product titles', () => {
-    expect(shortTitle(products[0]!.title)).toBe('Sterling Silver Moonstone Ring Adjustable');
+    expect(shortTitle(products[0]!.title)).toBe('Sterling Silver Moonstone Ring');
     expect(shortTitle('Prioritize processing')).toBe('');
     expect(shortTitle('Time Deal')).toBe('');
     expect(shortTitle('Round Open-Toe Summer Sandals for Beach')).toBe('Round Open Toe Summer Sandals');
@@ -15,7 +15,8 @@ describe('site scan', () => {
   });
   it('finds what they sell', () => {
     expect(itemNoun(products)).toBe('rings');
-    expect(itemNoun([], { maincategories: '["Apparel & Accessories","Apparel & Accessories / Jewelry"]' })).toBe('jewelry');
+    // the lead file's category is never trusted over the store's own products
+    expect(itemNoun([], { maincategories: '["Apparel & Accessories","Apparel & Accessories / Jewelry"]' })).toBe('products');
   });
   it('names the trust gaps and the pain (version B)', () => {
     const r = analyzeStore({ company: 'Lunavo', homeHtml: '<html lang="en">', products, productHtml: '<img>' });
@@ -67,5 +68,42 @@ describe('normal message', () => {
     expect(genericLine('x', '', true)).toContain('running ads');
     expect(genericLine('lunavo', '')).toContain('I came across Lunavo');
     expect(genericLine('', 'www.orceris.com')).toContain('I came across Orceris');
+  });
+});
+
+describe('personalization only says what the store itself shows', () => {
+  const P = (title: string, product_type = '', handle = title.toLowerCase().replace(/[^a-z]+/g, '-')) => ({ title, handle, product_type });
+  it('one odd product never names the whole store', () => {
+    const merch = [P('J CLASSIC HOODIE', ''), P('J CLASSIC HOODIE 2', ''), P('J Classic Cap', ''), P('J Tee', ''), P('Poster', ''), P('Sticker', ''), P('[Unit] License', 'software')];
+    expect(itemNoun(merch)).toBe('products');
+    const home = [P('Napkins set of 4', ''), P('Makeup Bag', 'cosmetics'), P('Art Print', ''), P('Sunset Art Print', ''), P('Linen Tablecloth', '')];
+    expect(itemNoun(home)).toBe('products');
+  });
+  it('a mixed catalogue names no single product', () => {
+    const coffeeAndMerch = [...['Alpha','Beta','Gamma','Delta','Omega'].map(n => P(`${n} Roast`, 'coffee')), ...['Red','Green','Plain','Tall','Short','Wide'].map(n => P(`${n} Mug Style`, 'merchandise')), P('Scented soy candle', '')];
+    expect(itemNoun(coffeeAndMerch)).toBe('products');
+    expect(representativeTitles(coffeeAndMerch, 'Hart', '<html>', 1)).toEqual([]);
+  });
+  it('names the main line when at least half the store is one thing', () => {
+    const dresses = ['Keyla','Benny','Nicolette','Charlita','Mara','Lena','Sofia','Tessa'].map(n => P(`${n} Maxi Dress - Strapless in Ivory`, ''));
+    expect(itemNoun(dresses)).toBe('dresses');
+    expect(representativeTitles(dresses, 'Pafolis', '<html>', 1)[0]).toMatch(/Maxi Dress$/);
+  });
+  it('prefers the product the owner shows on the homepage', () => {
+    const list = [P('Travel Mug', 'mug', 'travel-mug'), P('House Blend Coffee', 'coffee', 'house-blend'), P('Dark Roast Coffee', 'coffee', 'dark-roast')];
+    expect(representativeTitles(list, 'Hart', '<a href="/products/dark-roast">x</a>', 1)).toEqual(['Dark Roast Coffee']);
+  });
+  it('never cuts a long title in the middle or names a fragment', () => {
+    expect(shortTitle('Ringless Ombre Teal Striped Shower Curtain Waterproof Fabric Bathroom Decor')).toBe('');
+    expect(shortTitle('500 mL pack')).toBe('');
+    expect(shortTitle('Vintage Nightstand with Hidden Charging Station, 3 Large Drawers')).toBe('Vintage Nightstand with Hidden Charging Station');
+  });
+  it('uncountable and generic words never become "your softwares / maintenances / merchandises"', () => {
+    expect(itemNoun([P('Alpha One', 'software'), P('Beta Two', 'software')])).toBe('products');
+    expect(itemNoun([P('A', 'maintenance & repair')])).toBe('products');
+    expect(itemNoun([P('Glass A', 'glass'), P('Glass B', 'glass')])).toBe('glasses');
+  });
+  it('add-ons are never mentioned', () => {
+    expect(representativeTitles([P('One-time Donation', ''), P('Shipping Protection', ''), P('Sacred Guide', '')], 'Shred', '<html>', 3)).toEqual(['Sacred Guide']);
   });
 });

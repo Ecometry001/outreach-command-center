@@ -79,6 +79,14 @@ export async function extraTask(task: string, p: P, db: SupabaseClient): Promise
     const { scanAudit } = await import('./scan-audit.server');
     return Response.json(await scanAudit(db, p));
   }
+  if (task === 'pz_redo') { // re-checks personal notes that have not been sent yet with the corrected writer
+    const { pzRedo } = await import('./pz-redo.server');
+    return Response.json(await pzRedo(db, p));
+  }
+  if (task === 'scan_redo') { // re-reads stores with a waiting email using the corrected scan
+    const { scanRedo } = await import('./scan-redo.server');
+    return Response.json(await scanRedo(db, p));
+  }
   if (task === 'fisher') { // pulls newly launched stores from FisherLeads with the owner's own key (sent per call, never stored)
     const { fisherTask } = await import('./fisherleads.server');
     return fisherTask(p);
