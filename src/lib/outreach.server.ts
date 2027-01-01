@@ -6,6 +6,7 @@ import { sendMail, readGmail, mailError, warmupMaintain } from './mail.server';
 import { warmupMessage, warmupReply } from './warmup-content';
 import { pickVariant } from './growth.server';
 import { personalize, classifyReply } from './outreach-rules';
+import { createSendGuard } from './send-guard';
 
 type Db = SupabaseClient<Database>;
 type Row<T extends keyof Database['public']['Tables']> = Database['public']['Tables'][T]['Row'];
@@ -88,11 +89,40 @@ type Claim = { enrollment: Row<'enrollments'>; contact: Row<'contacts'>; steps: 
 const rpc = <T,>(fn: string, args?: object) => (admin.rpc as unknown as (this: unknown, fn: string, args?: object) => Promise<{ data: T | null; error: { message: string } | null }>).call(admin, fn, args);
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+type Slot = { campaign_id: string; inbox_id: string };
+
+/** Per-inbox safety cap over every email sent (first emails and follow-ups, all campaigns together). See send-guard.ts. */
+function newSendGuard() {
+  let limits: Map<string, number> | null = null;
+  return createSendGuard({
+    dailyLimit: async inboxId => {
+      if (!limits) {
+        const { data, error } = await admin.from('inboxes').select('id,daily_limit');
+        if (error) throw new Error(error.message);
+        limits = new Map((data ?? []).map(r => [r.id, r.daily_limit]));
+      }
+      return limits.get(inboxId) ?? 200;
+    },
+    counts: async inboxId => {
+      const since = (ms: number) => new Date(Date.now() - ms).toISOString();
+      const [hour, day] = await Promise.all([
+        admin.from('sent_emails').select('id', { count: 'exact', head: true }).eq('inbox_id', inboxId).gte('sent_at', since(3600_000)),
+        admin.from('sent_emails').select('id', { count: 'exact', head: true }).eq('inbox_id', inboxId).gte('sent_at', since(86400_000)),
+      ]);
+      const failed = hour.error ?? day.error;
+      if (failed) throw new Error(failed.message);
+      return { lastHour: hour.count ?? 0, last24h: day.count ?? 0 };
+    },
+  });
+}
+
 export async function runScheduler(budgetMs = 40000, lanes = 4) {
   const started = Date.now();
   const log: string[] = [];
+  const guard = newSendGuard();
+  const held = new Set<string>();
   while (Date.now() - started < budgetMs) {
-    const { data: slots, error } = await rpc<{ campaign_id: string; inbox_id: string }[]>('due_send_slots', { p_limit: lanes * 3 });
+    const { data: slots, error } = await rpc<Slot[]>('due_send_slots', { p_limit: lanes * 3 });
     if (error) { log.push(`error: ${error.message}`); break; }
     if (!slots?.length) {
       const { data: wait } = await rpc<number>('seconds_until_next_slot');
@@ -103,11 +133,20 @@ export async function runScheduler(budgetMs = 40000, lanes = 4) {
     }
     // Run up to `lanes` inboxes at the same time; each sends exactly one email per slot.
     for (let i = 0; i < slots.length; i += lanes) {
-      const batch = slots.slice(i, i + lanes);
+      const batch: Slot[] = [];
+      for (const slot of slots.slice(i, i + lanes)) {
+        const verdict = await guard.check(slot.inbox_id);
+        if (verdict.ok) { batch.push(slot); continue; }
+        // Over the cap (or the counts couldn't be read): push this inbox's turn back so it is not picked again straight away.
+        await admin.from('campaign_inboxes').update({ next_send_at: new Date(Date.now() + verdict.waitSeconds * 1000).toISOString() } as never).eq('campaign_id', slot.campaign_id).eq('inbox_id', slot.inbox_id);
+        if (!held.has(slot.inbox_id)) { held.add(slot.inbox_id); log.push(`inbox ${slot.inbox_id.slice(0, 8)} held back (${verdict.reason} cap)`); }
+      }
       const results = await Promise.all(batch.map(async slot => {
         const { data: claim } = await rpc<Claim>('claim_send_slot', { p_campaign: slot.campaign_id, p_inbox: slot.inbox_id });
         if (!claim) return null;
-        return sendStep(claim);
+        const result = await sendStep(claim);
+        if (result.includes(' → ')) guard.recordSent(slot.inbox_id); // only a real send has "inbox → contact"
+        return result;
       }));
       for (const r of results) if (r) log.push(r);
       if (Date.now() - started > budgetMs) break;
