@@ -75,5 +75,9 @@ export async function extraTask(task: string, p: P, db: SupabaseClient): Promise
     const { checkAndNotify } = await import('./notify.server');
     return Response.json(await checkAndNotify(db));
   }
+  if (task === 'fisher') { // pulls newly launched stores from FisherLeads with the owner's own key (sent per call, never stored)
+    const { fisherTask } = await import('./fisherleads.server');
+    return fisherTask(p);
+  }
   return null;
 }
