@@ -7,3 +7,4 @@
 - [ ] Safe sending and reply-detection jobs (requires compatible mail runtime).
 - [ ] Unified replies and dashboard from real stored data.
 - [ ] Browser, tests, and security verification.
+- [ ] Verify Claude access and live app service readiness.
