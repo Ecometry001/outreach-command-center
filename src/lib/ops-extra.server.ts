@@ -91,5 +91,9 @@ export async function extraTask(task: string, p: P, db: SupabaseClient): Promise
     const { fisherTask } = await import('./fisherleads.server');
     return fisherTask(p);
   }
+  if (task === 'guard_probe' || task === 'ai_probe') { // read-only health checks: the per-inbox send cap, and whether the AI works right now
+    const checks = await import('./ops-checks.server');
+    return Response.json(task === 'guard_probe' ? await checks.guardProbe(db) : await checks.aiProbe());
+  }
   return null;
 }
