@@ -26,7 +26,8 @@ export async function scanRedo(db: SupabaseClient, p: Record<string, unknown>) {
         const r = await scanContact(c).catch(() => null);
         const cf: Record<string, string> = { ...(c.custom_fields ?? {}) };
         if (r && !('blocked' in r) && !r.skip) { Object.assign(cf, r.custom, { scan_v: '2' }); rescanned++; }
-        else { Object.assign(cf, { scan_item: 'products', scan_product: '', scan_v: '2' }); neutral++; }
+        // a real finding (site down, locked, no products) is final; a block or error is neutral for now and tried again on the next pass ('2b')
+        else { Object.assign(cf, { scan_item: 'products', scan_product: '', scan_v: r && !('blocked' in r) ? '2' : '2b' }); neutral++; }
         await db.from('contacts').update({ custom_fields: cf }).eq('id', c.id);
       }));
     }
