@@ -25,6 +25,7 @@ const pick = <T,>(list: T[], seed: string) => list[hash(seed) % list.length]!;
 const NOISE = /\b(20\d\d|new|hot|sale|christmas|xmas|black friday|exclusive|price|deal|deals|offer|time limited|gift ideas?|best ?seller|free shipping|limited|upgraded?|premium|high quality|fashion|trendy|women'?s|men'?s|for (women|men|girls|boys)|unisex|1pc|1 pcs|pcs|set of \d+)\b/gi;
 
 const ADDON = /shipping|protection|insurance|processing|priorit|gift ?card|\btip\b|warranty|route|deposit|custom (order|link)|test product|sample|e-?gift|donation|\bpay(ment)?\b|balance due|remaining balance/i;
+const UNIT = /^(ml|l|oz|fl|lb|lbs|kg|g|mg|cm|mm|ft|in|pack|packs|count|ct|liter|litre|pcs|pc)$/i;
 const CONNECT = /^(no|non|with|for|and|the|of|in|to|a|an|&|or|by|on)$/i;
 const TRAIL = /^(gift|gifts|adjustable|size|sizes|color|colors|colour|colours)$/i;
 
@@ -45,6 +46,8 @@ export function shortTitle(title: string, company = '') {
     words = words.slice(0, at);
     if (words.length > 6) return '';
   }
+  if (words.length < all.length && words.length < 3) return ''; // same check again once a leading brand is dropped ("GLAS 330 mL 24 pack")
+  if (words.every(w => UNIT.test(w)) || UNIT.test(words[0] ?? '')) return '';
   const out = [...words];
   while (out.length > 1 && (CONNECT.test(out.at(-1)!) || TRAIL.test(out.at(-1)!))) out.pop();
   while (out.length > 1 && CONNECT.test(out[0]!)) out.shift();
@@ -57,8 +60,8 @@ const NOT_A_NOUN = /^(hot|sale|sales|main|mains|new|default|all|other|others|hea
 const plural = (w: string) => /(wear|jewelry|jewellery|clothing|apparel|furniture|equipment|decor|care|bedding|lighting|skincare|footwear|luggage|hair|merchandise|software|stationery|coffee)$/.test(w) ? w : /[a-z]{4,}ing$/.test(w) && !/(ring|wing|string|sling)$/.test(w) ? `${w} products` : /ss$/.test(w) ? `${w}es` : /s$/.test(w) ? w : /(x|ch|sh)$/.test(w) ? `${w}es` : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`;
 const nounPlural = (cat: string) => { const words = cat.split(' '); return [...words.slice(0, -1), plural(words.at(-1)!)].join(' '); };
 
-/** A product type names the store's goods only when it covers a real share of what they sell. */
-const okType = (t: string) => { const w = t.trim().toLowerCase().replace(/ & .*/, ''); const parts = w.split(/\s+/); return parts.length <= 2 && parts.every(p => /^[a-z]{3,}$/.test(p) && !NOT_A_NOUN.test(p)) ? w : ''; };
+/** A product type names the store's goods only when it covers a real share of what they sell. A compound category ("door & gate hardware") never does. */
+const okType = (t: string) => { if (/[&,/]/.test(t)) return ''; const w = t.trim().toLowerCase(); const parts = w.split(/\s+/); return parts.length <= 2 && parts.every(p => /^[a-z]{3,}$/.test(p) && !NOT_A_NOUN.test(p)) ? w : ''; };
 const NOT_HEAD = /^(set|sets|pack|packs|pair|kit|kits|bundle|black|white|red|blue|green|pink|grey|gray|brown|beige|large|small|medium|mini|size|color|colour|edition|collection|style|version|with|for|and|the|only|plus|pro|max|ultra|authentic|original|classic|essential|basic|vintage|deluxe|special|standard|regular|slim|light|lite|pure|natural|organic|universal|portable|adjustable|room|rooms|bedroom|bathroom|office|garden|yard|home|house|indoor|outdoor|travel|gifts?|lovers?|fans?|kids|adults|women|men|girls|boys|baby|dogs|cats|pets|puppy|puppies|kitten|car|cars)$/i;
 const headNoun = (title: string) => {
   const t = title.replace(/[\[(【].*?[\])】]/g, ' ').replace(/\s[-–—|:/]\s.*$|[|,–—:/].*$/, ' ').replace(NOISE, ' ').replace(/[^\p{L}' ]/gu, ' ').trim().split(/\s+/).filter(Boolean);
@@ -67,15 +70,20 @@ const headNoun = (title: string) => {
   return /^[a-z]{3,}$/.test(w) && !NOT_HEAD.test(w) && !NOT_A_NOUN.test(w) && !/(ive|ous|ful|less)$/.test(w) ? w : '';
 };
 const stem = (w: string) => w.replace(/ies$/, 'y').replace(/ie$/, 'y').replace(/(ss|x|ch|sh)es$/, '$1').replace(/([^s])s$/, '$1');
+/** A product type only counts when the product names themselves say it: a stale type left over from an old catalogue never passes. */
+const mentions = (title: string, type: string) => { const w = stem(type.split(' ').at(-1)!); return title.toLowerCase().split(/[^a-z]+/).some(x => x && stem(x) === w); };
+const FOREIGN = /\b(de|du|des|la|le|les|un|une|et|ta|ton|mon|ma|mes|pour|avec|el|los|las|del|con|para|por|und|der|die|das|mit|f\u00fcr|il|di|della|per|uma|os|em|joyeux|bijoux)\b|[\u00e0\u00e2\u00e7\u00e9\u00e8\u00ea\u00eb\u00ee\u00ef\u00f4\u00fb\u00f9\u00fc\u00ff\u00f1\u00e1\u00ed\u00f3\u00fa\u00e4\u00f6\u00df]/i;
+/** A catalogue in another language (French, Spanish, German…) gets no product name and no category word in an English email. */
+export const looksForeign = (products: ScanProduct[]) => products.length > 0 && products.filter(p => FOREIGN.test(p.title)).length * 10 >= products.length * 3;
 const top = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
 
 /** What the store mostly sells, read only from its own product list: the product type, or the word most product names end in.
  *  It must cover at least half of the catalogue, otherwise the honest answer is "products". */
 export function dominantGoods(products: ScanProduct[]): { noun: string; type: string; head: string } {
   const total = products.length;
-  if (!total) return { noun: 'products', type: '', head: '' };
+  if (!total || looksForeign(products)) return { noun: 'products', type: '', head: '' };
   const types = new Map<string, number>();
-  for (const p of products) { const t = okType(p.product_type ?? ''); if (t) types.set(t, (types.get(t) ?? 0) + 1); }
+  for (const p of products) { const t = okType(p.product_type ?? ''); if (t && mentions(p.title, t)) types.set(t, (types.get(t) ?? 0) + 1); }
   const [type, tn] = top(types);
   if (type && tn * 2 >= total) return { noun: nounPlural(type), type, head: '' };
   const heads = new Map<string, number>(); const shown = new Map<string, string>();
@@ -93,11 +101,12 @@ export function itemNoun(products: ScanProduct[], _fields: Record<string, string
 /** Up to n whole product names to mention, most representative first: what the owner shows on the homepage, then the store's main line.
  *  A mixed catalogue names nothing (better no product than a wrong one); a tiny catalogue names what it has. */
 export function representativeTitles(products: ScanProduct[], company: string, homeHtml: string | null, n = 1): string[] {
+  if (looksForeign(products)) return [];
   const okTitle = (p: ScanProduct) => (ADDON.test(p.title) ? '' : shortTitle(p.title, company));
   const g = dominantGoods(products);
   const dominant = !!(g.type || g.head);
   // when the store has a clear main line, only products of that line are ever named (a posture corrector is not a "jersey" store's product)
-  const pool = dominant ? products.filter(p => (g.type && okType(p.product_type ?? '') === g.type) || (g.head && headNoun(p.title) && stem(headNoun(p.title)) === g.head)) : products;
+  const pool = dominant ? products.filter(p => (g.type && okType(p.product_type ?? '') === g.type && mentions(p.title, g.type)) || (g.head && headNoun(p.title) && stem(headNoun(p.title)) === g.head)) : products;
   const byHandle = new Map(pool.map(p => [p.handle, p]));
   const picked: string[] = []; const push = (p: ScanProduct | undefined) => { const t = p ? okTitle(p) : ''; if (t && !picked.includes(t)) picked.push(t); };
   for (const m of (homeHtml ?? '').matchAll(/href="[^"]*\/products\/([a-z0-9][a-z0-9-]*)/gi)) { push(byHandle.get(m[1]!.toLowerCase())); if (picked.length >= n) return picked; }

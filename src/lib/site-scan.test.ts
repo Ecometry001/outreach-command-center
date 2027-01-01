@@ -44,12 +44,12 @@ describe('site scan', () => {
 
   it('never uses junk category names or default store names', () => {
     expect(itemNoun([{ title: 'x', handle: 'x', product_type: 'Hot Sales' }])).toBe('products');
-    expect(itemNoun([{ title: 'x', handle: 'x', product_type: 'Automatic Watch' }])).toBe('automatic watches');
+    expect(itemNoun([{ title: 'Gold Automatic Watch', handle: 'x', product_type: 'Automatic Watch' }])).toBe('automatic watches');
     expect(storeName('我的商店', 'www.orceris.com')).toBe('Orceris');
     expect(storeName('My Store', 'rumbelora.com')).toBe('Rumbelora');
     expect(storeName('oqvex')).toBe('Oqvex');
     expect(storeName('zanqerulo™')).toBe('Zanqerulo');
-    expect(itemNoun([{ title: 'x', handle: 'x', product_type: 'Pet Grooming' }])).toBe('pet grooming products');
+    expect(itemNoun([{ title: 'Electric Pet Grooming Kit', handle: 'x', product_type: 'Pet Grooming' }])).toBe('pet grooming products');
     expect(shortTitle('Превърнете всяка стая в коледна')).toBe('');
     expect(analyzeStore({ company: 'Belagus', homeHtml: '<html lang="it">', products: [{ title: 'Offerta di Natale Speciale', handle: 'o' }] }).line).not.toContain('Offerta');
   });
@@ -120,5 +120,17 @@ describe('personalization only says what the store itself shows', () => {
   it('payment add-ons are never named, and a foreign-language store gets no category word', () => {
     expect(representativeTitles([P('Pay the balance', '')], 'X', '<html>', 1)).toEqual([]);
     expect(analyzeStore({ company: 'Bijou', homeHtml: '<html lang="fr">', products: [P('Collier or', 'bijoux'), P('Bague argent', 'bijoux')] }).item).toBe('products');
+  });
+  it('a stale or foreign product type never names the store', () => {
+    const stale = ["Men's Heated Puffer Jacket", 'Mini Garment Steamer', 'Spine Posture Corrector', 'Gua Sha Massager'].map(n => P(n, 'jersey'));
+    expect(itemNoun(stale)).toBe('products');
+    const fr = [P('Joyeux anniversaire \u2013 Bracelet', 'bijoux'), P('Redresse Ta Couronne - Collier', 'bijoux'), P('\u00c0 ma belle-fille \u2013 Carnet', 'bijoux')];
+    expect(itemNoun(fr)).toBe('products');
+    expect(representativeTitles(fr, 'Savage', '<html>', 1)).toEqual([]);
+    expect(itemNoun([P('Door Viewer', 'door & gate hardware'), P('Door Handleset', 'door & gate hardware')])).toBe('products');
+  });
+  it('unit fragments are never a product name', () => {
+    expect(shortTitle('GLAS 330 mL 24 pack', 'Drinkglas')).toBe('');
+    expect(shortTitle('oz Tumbler Set')).toBe('');
   });
 });
