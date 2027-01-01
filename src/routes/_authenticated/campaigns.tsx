@@ -7,7 +7,8 @@ import { settingsOptions } from '@/features/outreach/growth-data';
 import { Shell } from '@/features/outreach/shell';
 import { workspaceOptions, pageHead } from '@/features/outreach/data';
 import { useWorkspace, useAction, Modal, Heading, Empty } from '@/features/outreach/ui';
-import { saveCampaign, campaignState, deleteRecord, type Workspace } from '@/lib/outreach.functions';
+import { saveCampaign, campaignState, type Workspace } from '@/lib/outreach.functions';
+import { deleteCampaign } from '@/lib/campaign-delete.functions';
 import { personalize, spamCheck } from '@/lib/outreach-rules';
 
 export const Route = createFileRoute('/_authenticated/campaigns')({
@@ -19,6 +20,12 @@ export const Route = createFileRoute('/_authenticated/campaigns')({
 type Version = { subject: string; body: string };
 type Campaign = Workspace['campaigns'][number] & { ab_auto_winner?: boolean; skip_contacted?: boolean; campaign_steps: { position: number; wait_days: number; subject: string; body: string; variants?: Version[] }[]; campaign_lists: { list_id: string }[]; campaign_inboxes: { inbox_id: string }[]; sent_emails: { count: number }[]; replies: { count: number }[]; send_target?: number | null; duration_minutes?: number; interval_seconds?: number };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// Big campaigns are cleared in slices on the server, so keep asking until it says the campaign is gone.
+async function removeCampaign(id: string) {
+  for (let i = 0; i < 300; i++) if ((await deleteCampaign({ data: { id } })).done) return;
+  throw new Error('Still deleting a very large campaign. Press Delete again to keep going.');
+}
 
 function Page() {
   const data = useWorkspace();
@@ -45,7 +52,7 @@ function Page() {
                     : c.state !== 'completed' && <button className="button primary" disabled={busy} onClick={() => run(() => campaignState({ data: { id: c.id, state: 'active' } }), 'Campaign launched — emails go out during your sending window')}><Play size={14} />{c.state === 'paused' ? 'Resume' : 'Launch'}</button>}
                   <button className="icon-button" aria-label="Insights" onClick={() => setInsights(c)}><BarChart3 size={15} /></button>
                   <button className="icon-button" aria-label={c.state === 'draft' ? 'Edit' : 'View'} onClick={() => setEditing(c)}>{c.state === 'draft' ? <Pencil size={15} /> : <Eye size={15} />}</button>
-                  <button className="icon-button" aria-label="Delete" disabled={busy} onClick={() => { if (confirm(`Delete “${c.name}”? Sent history stays.`)) run(() => deleteRecord({ data: { table: 'campaigns', id: c.id } }), 'Campaign deleted'); }}><Trash2 size={15} /></button>
+                  <button className="icon-button" aria-label="Delete" disabled={busy} onClick={() => { if (confirm(`Delete “${c.name}”? Sent history stays.`)) run(() => removeCampaign(c.id), 'Campaign deleted'); }}><Trash2 size={15} /></button>
                 </div>
               </section>
             );
