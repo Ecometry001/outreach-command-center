@@ -10,6 +10,7 @@ import { useWorkspace, useAction, Modal, Heading, Empty } from '@/features/outre
 import { saveCampaign, campaignState, type Workspace } from '@/lib/outreach.functions';
 import { deleteCampaign } from '@/lib/campaign-delete.functions';
 import { personalize, spamCheck } from '@/lib/outreach-rules';
+import { SEND_LIMITS } from '@/lib/send-guard';
 
 export const Route = createFileRoute('/_authenticated/campaigns')({
   head: () => pageHead('Campaigns'),
@@ -184,13 +185,13 @@ function SpeedPlanner<T extends SpeedForm>({ f, setF }: { f: T; setF: (v: T) => 
   const total = Math.min(f.send_target ?? available, available || (f.send_target ?? 0));
   const perInbox = Math.ceil(total / n);
   const rawInterval = total ? (f.duration_minutes * 60 * n) / total : 0;
-  const interval = Math.max(5, rawInterval);
+  const interval = Math.max(SEND_LIMITS.minIntervalSeconds, rawInterval);
   const gap = interval / n;
   const finish = total ? (perInbox * interval) / 60 : 0;
   const lowestLimit = inboxes.length ? Math.min(...inboxes.map(i => i.daily_limit)) : 0;
   const shown = unit === 'hours' ? f.duration_minutes / 60 : f.duration_minutes;
   const warnings: string[] = [];
-  if (rawInterval && rawInterval < 5) warnings.push(`That’s faster than one email every 5 seconds per inbox, so it will take about ${fmtMinutes(Math.ceil(finish))}. Add more inboxes to go faster.`);
+  if (rawInterval && rawInterval < SEND_LIMITS.minIntervalSeconds) warnings.push(`To keep every Gmail safe, each inbox sends at most ${SEND_LIMITS.perHour} emails an hour, so this will take about ${fmtMinutes(Math.ceil(finish))}. Add more inboxes to go faster.`);
   if (lowestLimit && perInbox > lowestLimit) warnings.push(`Each inbox would send ${perInbox}, but an inbox’s daily limit is ${lowestLimit}. The rest continues tomorrow — raise the limit on the Inboxes page or add inboxes.`);
   if (perInbox > 500) warnings.push('Gmail allows about 500 emails per account per day. Add more inboxes for this volume.');
   if (perInbox > 100) warnings.push('Sending 100+ cold emails a day from one Gmail risks the account being limited or locked. More inboxes = safer.');

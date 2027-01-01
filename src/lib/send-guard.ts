@@ -2,15 +2,17 @@
 // follow-ups, all campaigns together), so a big backlog of follow-ups can never push an inbox past
 // what Gmail allows. Pure logic, no database: the engine supplies the counts.
 
+const PER_HOUR = 25;
+
 export const SEND_LIMITS = {
   /** Most emails one inbox may send in any rolling hour, across all campaigns. */
-  perHour: 25,
+  perHour: PER_HOUR,
   /** Room above the inbox's own "new emails per day" setting, for follow-ups. */
   dayExtra: 100,
   /** Hard ceiling in any rolling 24 hours, whatever the inbox setting says. Gmail blocks at about 500. */
   dayMax: 350,
-  /** No campaign should be set to send faster than this, per inbox. */
-  minIntervalSeconds: 30,
+  /** No campaign should be set to send faster than this per inbox, so the campaign form never promises more than the hourly cap allows. */
+  minIntervalSeconds: Math.ceil(3600 / PER_HOUR),
 } as const;
 
 /** Most emails of any kind an inbox may send in a rolling 24 hours. */

@@ -16,6 +16,13 @@ describe('dayCap', () => {
   });
 });
 
+describe('minimum interval', () => {
+  it('never lets a campaign promise more than the hourly cap allows', () => {
+    expect(SEND_LIMITS.minIntervalSeconds).toBe(144);
+    expect(3600 / SEND_LIMITS.minIntervalSeconds).toBeLessThanOrEqual(SEND_LIMITS.perHour);
+  });
+});
+
 describe('judge', () => {
   it('lets a quiet inbox send', () => {
     expect(judge({ lastHour: 3, last24h: 80 }, 200)).toEqual({ ok: true });
