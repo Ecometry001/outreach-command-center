@@ -1,6 +1,7 @@
 // Re-reads the stores that still have an email waiting, with the corrected scan, so follow-ups never repeat an old wrong product or item.
 // When a store cannot be verified (site blocked, down or locked) the stored claims are replaced by the neutral "products" and no product name.
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { genericLine } from './site-scan';
 
 type C = { id: string; user_id: string; list_id: string; company: string; website: string; email: string; custom_fields: Record<string, string> | null };
 
@@ -27,7 +28,11 @@ export async function scanRedo(db: SupabaseClient, p: Record<string, unknown>) {
         const cf: Record<string, string> = { ...(c.custom_fields ?? {}) };
         if (r && !('blocked' in r) && !r.skip) { Object.assign(cf, r.custom, { scan_v: '2' }); rescanned++; }
         // a real finding (site down, locked, no products) is final; a block or error is neutral for now and tried again on the next pass ('2b')
-        else { Object.assign(cf, { scan_item: 'products', scan_product: '', scan_v: r && !('blocked' in r) ? '2' : '2b' }); neutral++; }
+        else {
+          // the old first-email text is replaced too, so a first email never repeats a claim we could not re-check
+          const host = (c.website ?? '').replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, ''); const ads = /ad library/i.test(cf['source'] ?? '');
+          Object.assign(cf, { scan_item: 'products', scan_product: '', scan_line: genericLine(c.company ?? '', host, ads), scan_variant: ads ? 'A' : 'B', scan_v: r && !('blocked' in r) ? '2' : '2b' }); neutral++;
+        }
         await db.from('contacts').update({ custom_fields: cf }).eq('id', c.id);
       }));
     }
