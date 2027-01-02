@@ -27,8 +27,21 @@ I work with Ecomertry Digital, and instead of selling you a service I'd like to 
 
 Worth a look? Reply "yes" and I'll send over a plan made for {{brand}}.`;
 
-type Contact = { id: string; email: string; list_id: string; created_at: string; custom_fields: Record<string, string> | null };
+type Contact = { id: string; email: string; list_id: string; created_at: string; custom_fields: Record<string, string> | null; fixed?: boolean };
 type Inbox = { id: string; email: string; active: boolean; status: string; limit_paused_until: string | null; sender_name: string | null; signature: string | null };
+
+// "Hi {{brand}} team" has to read like a real store name: drop page titles, gibberish domains, emoji and stray symbols.
+const GENERIC = /^(home|homepage|home page|welcome|shop|store|online store|my store|my shop|default|coming soon|just another.*|untitled|index|main|website|site|products?|catalog|collections?|login|account|cart|checkout|under construction|dropship.*|demo.*|test.*|shopify|woocommerce|wordpress.*|sample.*|new store|your store|my site|blog|about( us)?|contact( us)?|shop now|storefront|ma boutique.*)$/i;
+function cleanBrand(raw: string): string | null {
+  let b = raw.replace(/[\u00ad\u200b-\u200f\u2060\ufeff\ufe0f]/g, '').replace(/[\u2122\u00ae\u00a9]/g, '').replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/gu, '').replace(/\s+/g, ' ').trim();
+  b = b.split(/\s[\u00b7|]\s/)[0]!.replace(/[\s\u00b7|:\-\u2013\u2014.,]+$/g, '').trim();
+  if (b.length < 3 || b.length > 40 || GENERIC.test(b) || !/[a-z]{2}/i.test(b)) return null;
+  if (/^[A-Za-z]+$/.test(b) && b.length >= 7 && ((b.match(/[aeiouy]/gi) ?? []).length / b.length < 0.25 || /[b-df-hj-np-tv-xz]{5,}/i.test(b))) return null; // letter soup from a random domain
+  if (/^[a-z][a-z0-9]*$/.test(b)) b = b.charAt(0).toUpperCase() + b.slice(1);
+  return b;
+}
+// Obvious French names wait for their own French wave (they are not dropped).
+const FRENCH = /[\u00e0\u00e2\u00e7\u00e9\u00e8\u00ea\u00eb\u00ee\u00ef\u00f4\u00f9\u00fb\u00fc\u0153]|(^|[\s'\u2019-])(la|le|les|du|des|chez|pour|mon|ma|mes|et|aux|notre|votre)($|[\s'\u2019-])/i;
 
 const chunks = <T,>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j]!, b[i]!]; } return b; };
@@ -56,15 +69,18 @@ async function pickContacts(db: SupabaseClient, listName: string, cap: number, t
     all.push(...rows);
     if (rows.length < 1000) break;
   }
-  const skipped: Record<string, number> = { no_brand: 0, own_inbox: 0, duplicate: 0, suppressed_or_emailed: 0 };
+  const skipped: Record<string, number> = { bad_brand: 0, french_deferred: 0, own_inbox: 0, duplicate: 0, suppressed_or_emailed: 0 };
   const candidates: Contact[] = [];
   const seen = new Set<string>();
   for (const c of all) {
     const e = c.email.trim().toLowerCase();
-    if (!c.custom_fields?.['brand']) { skipped['no_brand']!++; continue; }
+    const raw = String(c.custom_fields?.['brand'] ?? '');
+    const brand = cleanBrand(raw);
+    if (!brand) { skipped['bad_brand']!++; continue; }
+    if (FRENCH.test(brand)) { skipped['french_deferred']!++; continue; }
     if (own.has(e)) { skipped['own_inbox']!++; continue; }
     if (taken.has(e) || seen.has(e)) { skipped['duplicate']!++; continue; }
-    seen.add(e); candidates.push({ ...c, email: e });
+    seen.add(e); candidates.push({ ...c, email: e, custom_fields: { ...(c.custom_fields ?? {}), brand }, fixed: brand !== raw });
   }
   const known = await knownEmails(db, candidates.map(c => c.email));
   const picked: Contact[] = [];
@@ -126,7 +142,7 @@ export async function partnerLaunch(db: SupabaseClient, p: P): Promise<Response>
     for (const i of inboxes) { const k = (i.signature ?? '').replace(/\s+/g, ' ').trim() || '(none)'; sigs[k] = (sigs[k] ?? 0) + 1; }
     const wc = (s: string) => s.trim().split(/\s+/).length;
     return Response.json({
-      campaign: camp, contacts: contacts.length, lists: perList.map(l => ({ list: l.listName, in_list: l.found, picked: l.picked.length, skipped: l.skipped })), by_country: byCountry,
+      campaign: camp, contacts: contacts.length, brands_cleaned: contacts.filter(c => c.fixed).length, lists: perList.map(l => ({ list: l.listName, in_list: l.found, picked: l.picked.length, skipped: l.skipped })), by_country: byCountry,
       inboxes: inboxes.length, inbox_list: inboxes.map(i => `${i.email}${i.active ? '' : ' (paused)'}`), signatures: sigs,
       spam_check: { a: spamCheck(SUBJECT, BODY_A), b: spamCheck(SUBJECT, BODY_B) }, words: { a: wc(BODY_A), b: wc(BODY_B) }, sample,
       pacing: { interval_seconds: interval, window: `${startHour}-${endHour} ${timezone}`, per_inbox_per_hour: Math.round(3600 / interval), inboxes_total_per_hour: Math.round((3600 / interval) * inboxes.length) },
@@ -152,6 +168,8 @@ export async function partnerLaunch(db: SupabaseClient, p: P): Promise<Response>
     const now = Date.now();
     const { error: e3 } = await db.from('campaign_inboxes').insert(inboxes.map((i, n) => ({ campaign_id: id, inbox_id: i.id, user_id: OWNER, next_send_at: new Date(now + Math.round((n * interval * 1000) / inboxes.length)).toISOString() })) as never);
     if (e3) return Response.json({ step: 'inboxes', error: e3.message }, { status: 500 });
+    // Store the cleaned brand names the emails will use.
+    for (const chunk of chunks(contacts.filter(c => c.fixed), 50)) await Promise.all(chunk.map(c => db.from('contacts').update({ custom_fields: c.custom_fields } as never).eq('id', c.id)));
     let enrolled = 0;
     for (const [n, chunk] of chunks(contacts, 400).entries()) {
       const { error: e4 } = await db.from('enrollments').upsert(chunk.map((c, k) => ({ campaign_id: id, contact_id: c.id, user_id: OWNER, due_at: new Date(now + (n * 400 + k) * 1000).toISOString(), status: 'pending', step_position: 0 })) as never, { onConflict: 'campaign_id,contact_id', ignoreDuplicates: true });
