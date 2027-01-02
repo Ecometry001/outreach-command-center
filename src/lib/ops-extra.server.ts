@@ -91,6 +91,10 @@ export async function extraTask(task: string, p: P, db: SupabaseClient): Promise
     const { fisherTask } = await import('./fisherleads.server');
     return fisherTask(p);
   }
+  if (task === 'partner') { // the partnership campaign: mode plan | build | launch | status
+    const { partnerLaunch } = await import('./partner-launch.server');
+    return partnerLaunch(db, p);
+  }
   if (task === 'guard_probe' || task === 'ai_probe' || task === 'mail_probe') { // read-only health checks: the per-inbox send cap, whether the AI works, and whether each inbox can sign in to Gmail
     const checks = await import('./ops-checks.server');
     if (task === 'mail_probe') return Response.json(await checks.mailProbe(db, Math.max(0, Number(p['offset'] ?? 0)), Math.min(30, Math.max(1, Number(p['limit'] ?? 20)))));
